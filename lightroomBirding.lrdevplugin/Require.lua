@@ -41,6 +41,11 @@ local LrFunctionContext = import 'LrFunctionContext'
 local LrPathUtils = import 'LrPathUtils'
 local LrTasks = import 'LrTasks'
 
+local child = LrPathUtils.child
+local exists = LrFileUtils.exists
+local isRelative = LrPathUtils.isRelative
+local makeAbsolute = LrPathUtils.makeAbsolute
+
 local Debug
     --[[ To break load dependencies and allow Debug.lua to be located in 
     another directory than the plugin, Debug.lua is loaded the first
@@ -128,9 +133,9 @@ return LrFunctionContext.callWithContext ("", function (context)
             filename, msg), 2)
         end
 
-    local filePath = Require.findFile (filename) 
-    if not filePath then raiseError ("can't find the file") end
-    local chunk, e = safeLoadfile (filePath)
+    local fullPath, relativePath = Require.findFile (filename) 
+    if not fullPath then raiseError ("can't find the file") end
+    local chunk, e = safeLoadfile (fullPath, relativePath)
     if not chunk then error (e, 0) end
     if level == 1 and Debug and Debug.enabled then 
         chunk = Debug.showErrors (chunk) 
@@ -163,19 +168,19 @@ return LrFunctionContext.callWithContext ("", function (context)
 
 --[[----------------------------------------------------------------------------
 void chunk, err
-safeLoadfile (string path)
+safeLoadfile (string fullPath, string relativePath)
 
-Provides the equivalent of loadfile (path), except that it allows "path" to
-contain non-ASCII characters (unlike the LR 3/4 SDK).  Returns the compiled
-chunk, or nil and an error message. 
+Provides the equivalent of loadfile (fullPath), except that it allows
+"path" to contain non-ASCII characters (unlike the LR 3/4 SDK).  Returns
+the compiled chunk, or nil and an error message.  "relativePath" is the
+relative file path passed as the chunk name to loadstring (), which we want
+recorded as the source for debugging purposes.
 ------------------------------------------------------------------------------]]
 
-function safeLoadfile (path)
-    local success, contents = LrTasks.pcall (LrFileUtils.readFile, path)
+function safeLoadfile (fullPath, relativePath)
+    local success, contents = LrTasks.pcall (LrFileUtils.readFile, fullPath)
     if not success then return nil, contents end
-    local sourcePath = LrPathUtils.makeRelative (path, loadDir or _PLUGIN.path)
-    if sourcePath:sub (1, 2) == ".\\" then sourcePath = sourcePath:sub (3) end
-    return load (contents, sourcePath)
+    return loadstring (contents, relativePath)
     end        
 
 --[[----------------------------------------------------------------------------
@@ -198,6 +203,24 @@ function Require.path (...)
     return Require
     end
 
+--[[----------------------------------------------------------------------------
+public array of string
+pathDirectories ()
+
+Returns the current search path of directories used to search for files;
+each directory in the result is an absolute path.
+------------------------------------------------------------------------------]]
+
+function Require.pathDirectories ()
+    local dirs = {}
+    for _, pathDir in ipairs (pathDirs) do 
+        local fullPathDir = not isRelative (pathDir) and pathDir or 
+            makeAbsolute (pathDir, loadDir or _PLUGIN.path)
+        table.insert (dirs, fullPathDir)
+        end
+
+    return dirs
+    end
 
 --[[----------------------------------------------------------------------------
 public namespace
@@ -215,23 +238,30 @@ function Require.loadDirectory (dir)
 
 
 --[[----------------------------------------------------------------------------
-public string or nil
+public string fullPath, string relativePath
 findFile (filename)
 
-If "filename" is an absolute path, it is returned.  If it is relative,
-the path directories are searched for the first one containing it.  Returns
-the fully qualified path name if it is found, nil otherwise.
+If "filename" is an absolute path, it is returned as both "fullPath" and
+"relativePath".
+
+If "filename" is relative, the path directories are searched for the first
+one containing it.  Returns the fully qualified path name and path name
+relative to the search directories if it is found; otherwise returns nil,
+nil.
 ------------------------------------------------------------------------------]]
 
 function Require.findFile (filename)
-    if not LrPathUtils.isRelative (filename) then return filename end
-    for i, pathDir in ipairs (pathDirs) do
-        if LrPathUtils.isRelative (pathDir) then
-            pathDir = LrPathUtils.child (loadDir or _PLUGIN.path, pathDir)
-            end
-        local filePath = LrPathUtils.child (pathDir, filename)
-        if LrFileUtils.exists (filePath) then return filePath end
+    if not isRelative (filename) then return filename, filename end
+
+    for _, pathDir in ipairs (pathDirs) do
+        local relativePath = pathDir == "." and filename or 
+            child (pathDir, filename)
+        local fullPathDir = not isRelative (pathDir) and pathDir or 
+            makeAbsolute (pathDir, loadDir or _PLUGIN.path)      
+        local fullPath = child (fullPathDir, filename)
+        if exists (fullPath) then return fullPath, relativePath end
         end
+
     return nil
     end
 
