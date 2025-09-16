@@ -421,7 +421,7 @@ function Debug.breakFunc (f, expr)
         local funcStr = "return function (" .. 
             table.concat (fi.parameters, ", ") .. ") " .. 
             "return " .. expr .. " end"
-        local chunk, e = loadstring (funcStr)
+        local chunk, e = load (funcStr)
         if not chunk then return nil, e end
         conditionFunc = chunk ()
         end
@@ -1297,7 +1297,7 @@ function evalPush (button, prop)
     local funcStr = "return function (" .. table.concat (prop.varNames, ", ") 
         .. ") " .. (c ~= "." and "return " or "") .. evaluate .. " end"
 
-    local f, e = loadstring (funcStr)
+    local f, e = load (funcStr)
     if not f then 
         prop.result = e
         return

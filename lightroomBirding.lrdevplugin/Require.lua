@@ -175,7 +175,7 @@ function safeLoadfile (path)
     if not success then return nil, contents end
     local sourcePath = LrPathUtils.makeRelative (path, loadDir or _PLUGIN.path)
     if sourcePath:sub (1, 2) == ".\\" then sourcePath = sourcePath:sub (3) end
-    return loadstring (contents, sourcePath)
+    return load (contents, sourcePath)
     end        
 
 --[[----------------------------------------------------------------------------
