@@ -81,123 +81,125 @@ function exportToEbirdLibraryItem.export(exportedFileName, exportAlreadyExported
                 -- Export our observation in eBird Record Format, see
                 -- http://help.ebird.org/customer/portal/articles/973915-uploading-data-to-ebird#ebird-record-format-specifications
 
-                for key, commonName in ipairs(allSpecies) do
-                    -- Common Name
-                    util.writeIfNotNil(file, util.trim(commonName), "error")
+                if allSpecies ~= nil then
+                    for key, commonName in ipairs(allSpecies) do
+                        -- Common Name
+                        util.writeIfNotNil(file, util.trim(commonName), "error")
 
-                    local genus = ""
-                    local species = ""
-                    if allScientific ~= nil then
-                        local scientificName = allScientific[key]
-                        if not util.isempty(scientificName) then
-                            local name = util.split(util.trim(scientificName), " ", nil)
-                            genus = name[1]
-                            species = name[2]
+                        local genus = ""
+                        local species = ""
+                        if allScientific ~= nil then
+                            local scientificName = allScientific[key]
+                            if not util.isempty(scientificName) then
+                                local name = util.split(util.trim(scientificName), " ", nil)
+                                genus = name[1]
+                                species = name[2]
+                            end
                         end
-                    end
 
-                    -- Genus
-                    util.writeIfNotNil(file, genus, " ")
-                    -- Species
-                    util.writeIfNotNil(file, species, " ")
+                        -- Genus
+                        util.writeIfNotNil(file, genus, " ")
+                        -- Species
+                        util.writeIfNotNil(file, species, " ")
 
-                    -- Species Count
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'speciesCount'), "X")
+                        -- Species Count
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'speciesCount'), "X")
 
-                    -- Species Comments
-                    local comments = util.findMeta(metadata, 'speciesComments')
-                    if writeFileNames then
-                        if not util.isempty(comments) then
-                            comments = comments + ' (' + photo:getFormattedMetadata('fileName') + ')'
+                        -- Species Comments
+                        local comments = util.findMeta(metadata, 'speciesComments')
+                        if writeFileNames then
+                            if not util.isempty(comments) then
+                                comments = comments + ' (' + photo:getFormattedMetadata('fileName') + ')'
+                            else
+                                comments = photo:getFormattedMetadata('fileName')
+                            end
+                        end
+                        util.writeIfNotNil(file, comments, " ")
+
+                        -- Location Name
+                        local locName = photo:getFormattedMetadata('location')
+                        if util.isempty(locName) then
+                            locName = photo:getFormattedMetadata('city')
+                        end
+                        if util.isempty(locName) then
+                            locName = photo:getFormattedMetadata('stateProvince')
+                        end
+                        if util.isempty(locName) then
+                            locName = photo:getFormattedMetadata('country')
+                        end
+                        util.writeIfNotNil(file, locName, "unspecified country")
+                        
+
+                        -- Latitude and Longitude
+                        local gps = photo:getRawMetadata('gps')
+                        if gps ~= nil then
+                            util.writeIfNotNil(file, string.format("%.6f", gps.latitude), " ")
+                            util.writeIfNotNil(file, string.format("%.6f", gps.longitude), " ")
                         else
-                            comments = photo:getFormattedMetadata('fileName')
+                            file:write(" , ,")
                         end
-                    end
-                    util.writeIfNotNil(file, comments, " ")
 
-                    -- Location Name
-                    local locName = photo:getFormattedMetadata('location')
-                    if util.isempty(locName) then
-                        locName = photo:getFormattedMetadata('city')
-                    end
-                    if util.isempty(locName) then
-                        locName = photo:getFormattedMetadata('stateProvince')
-                    end
-                    if util.isempty(locName) then
-                        locName = photo:getFormattedMetadata('country')
-                    end
-                    util.writeIfNotNil(file, locName, "unspecified country")
+                        -- Observation Date
+                        local dateTime = photo:getRawMetadata('dateTime')
+                        util.writeIfNotNil(file, LrDate.timeToUserFormat(dateTime, '%m/%d/%Y'), " ")
 
+                        -- Observation Start Time
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'startTime'), " ")
 
-                    -- Latitude and Longitude
-                    local gps = photo:getRawMetadata('gps')
-                    if gps ~= nil then
-                        util.writeIfNotNil(file, string.format("%.6f", gps.latitude), " ")
-                        util.writeIfNotNil(file, string.format("%.6f", gps.longitude), " ")
-                    else
-                        file:write(" , ,")
-                    end
-
-                    -- Observation Date
-                    local dateTime = photo:getRawMetadata('dateTime')
-                    util.writeIfNotNil(file, LrDate.timeToUserFormat(dateTime, '%m/%d/%Y'), " ")
-
-                    -- Observation Start Time
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'startTime'), " ")
-
-                    -- State and Country have to match specific codes
-                    local stateFromMeta = photo:getFormattedMetadata('stateProvince')
-                    local countryFromMeta = photo:getFormattedMetadata('country')
-                    local state
-                    if stateMap[countryFromMeta] then
-                        state = stateMap[countryFromMeta][stateFromMeta]
-                    end
-                    util.writeIfNotNil(file, state, " ")
-
-                    -- Country
-                    local countryCode
-                    local countryCodeFromMeta = photo:getFormattedMetadata('isoCountryCode')
-                    if not util.isempty(countryCodeFromMeta) then
-                        if allowedCodes[countryCodeFromMeta] == nil then
-                            Debug.logn("Country code " .. countryCodeFromMeta .. " of photo " .. photo:getFormattedMetadata("fileName") .. " is not in the list of all country codes, using it anyway")
+                        -- State and Country have to match specific codes
+                        local stateFromMeta = photo:getFormattedMetadata('stateProvince')
+                        local countryFromMeta = photo:getFormattedMetadata('country')
+                        local state
+                        if stateMap[countryFromMeta] then
+                            state = stateMap[countryFromMeta][stateFromMeta]
                         end
-                        countryCode = countryCodeFromMeta
-                    elseif not util.isempty(countryFromMeta) then
-                        if countryMap[countryFromMeta] == nil then
-                            Debug.logn("Country " .. countryFromMeta .. " of photo " .. photo:getFormattedMetadata("fileName") .. " is not in the list of all countries, can't supply code")
-                        else
-                            countryCode = countryMap[countryFromMeta]
+                        util.writeIfNotNil(file, state, " ")
+
+                        -- Country
+                        local countryCode
+                        local countryCodeFromMeta = photo:getFormattedMetadata('isoCountryCode')
+                        if not util.isempty(countryCodeFromMeta) then
+                            if allowedCodes[countryCodeFromMeta] == nil then
+                                Debug.logn("Country code " .. countryCodeFromMeta .. " of photo " .. photo:getFormattedMetadata("fileName") .. " is not in the list of all country codes, using it anyway")
+                            end
+                            countryCode = countryCodeFromMeta
+                        elseif not util.isempty(countryFromMeta) then
+                            if countryMap[countryFromMeta] == nil then
+                                Debug.logn("Country " .. countryFromMeta .. " of photo " .. photo:getFormattedMetadata("fileName") .. " is not in the list of all countries, can't supply code")
+                            else
+                                countryCode = countryMap[countryFromMeta]
+                            end
                         end
+                        util.writeIfNotNil(file, countryCode, " ")
+
+                        -- Protocol
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'protocol'), "Casual")
+
+                        -- Number of Observers
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'numberOfObservers'), " ")
+
+                        -- Duration
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'duration'), " ")
+
+                        -- All Observations Reported?
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'allObservations'), "N")
+
+                        -- Distance Covered
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'distance'), " ")
+
+                        -- Area Covered
+                        util.writeIfNotNil(file, util.findMeta(metadata, 'area'), " ")
+
+                        -- Checklist Comments
+                        local comment = util.findMeta(metadata, 'comments')
+                        if comment ~= nil then
+                            file:write(comment)
+                        end
+
+                        file:write("\n")
+
+                        totalExportedItems = totalExportedItems + 1
                     end
-                    util.writeIfNotNil(file, countryCode, " ")
-
-                    -- Protocol
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'protocol'), "Casual")
-
-                    -- Number of Observers
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'numberOfObservers'), " ")
-
-                    -- Duration
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'duration'), " ")
-
-                    -- All Observations Reported?
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'allObservations'), "N")
-
-                    -- Distance Covered
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'distance'), " ")
-
-                    -- Area Covered
-                    util.writeIfNotNil(file, util.findMeta(metadata, 'area'), " ")
-
-                    -- Checklist Comments
-                    local comment = util.findMeta(metadata, 'comments')
-                    if comment ~= nil then
-                        file:write(comment)
-                    end
-
-                    file:write("\n")
-
-                    totalExportedItems = totalExportedItems + 1
                 end
 
                 if markAsExported then
