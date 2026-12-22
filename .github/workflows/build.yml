@@ -23,10 +23,44 @@ jobs:
       - name: Run importer tests
         run: python -m unittest discover -s tests -p '*_test.py' -v
       - name: Build plugin distribution
-        run: python build.py
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" == tag ]]; then
+            python build.py --version "$REF_NAME"
+          else
+            python build.py
+          fi
       - name: Upload plugin distribution
         uses: actions/upload-artifact@v4
         with:
           name: LightroomBirding
           path: dist/LightroomBirding-*.lrplugin.zip
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested plugin distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: LightroomBirding
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          asset="dist/LightroomBirding-${TAG}.lrplugin.zip"
+          test -f "$asset"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$asset" --clobber
+          else
+            gh release create "$TAG" "$asset" --verify-tag --generate-notes --title "Lightroom Birding $TAG"
+          fi
