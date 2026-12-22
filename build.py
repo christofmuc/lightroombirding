@@ -31,9 +31,6 @@ def build(version):
     files['Info.lua'] = manifest.encode('utf-8')
     for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         files[name] = (ROOT / name).read_bytes()
-    for resource in sorted((ROOT / 'resources').glob('TranslatedStrings_*.txt')):
-        if resource.stat().st_size:
-            files[resource.name] = resource.read_bytes()
 
     output = ROOT / 'dist' / f'LightroomBirding-{version}.lrplugin.zip'
     output.parent.mkdir(exist_ok=True)
