@@ -14,6 +14,18 @@ local pluginPrefs = import'LrPrefs'.prefsForPlugin()
 
 require'alpenglowUtil'
 
+local function scientificNameFromSynonyms(synonyms)
+    for _, synonym in ipairs(synonyms) do
+        local name = util.trim(synonym)
+        -- Scientific names have a capitalized genus and a lowercase epithet.
+        -- Accept optional subspecies names as well.
+        if name:match('^%u%l+%s+%l+$') or name:match('^%u%l+%s+%l+%s+%l+$') then
+            return (name:gsub('%s+', ' '))
+        end
+    end
+    return ''
+end
+
 function isInBirdNameHierarchy(keyword)
     if keyword:getName() == pluginPrefs.speciesParentKeyword then
         return true
@@ -63,10 +75,7 @@ function lookupSpeciesLibraryItem.lookup()
                 local scientificNames = {}
                 for _, s in ipairs(species) do
                     commonNames[#commonNames + 1] = s:getName()
-                    local synonyms = s:getSynonyms()
-                    if not util.isempty(synonyms[1]) then
-                        scientificNames[#scientificNames + 1] = synonyms[1]
-                    end
+                    scientificNames[#scientificNames + 1] = scientificNameFromSynonyms(s:getSynonyms())
                 end
                 local allCommonNames = util.concat(commonNames, ', ')
                 local allScientificNames = util.concat(scientificNames, ', ')
@@ -76,6 +85,7 @@ function lookupSpeciesLibraryItem.lookup()
                         newCommon = allCommonNames,
                         newScientific = allScientificNames,
                         previousCommon = util.findMeta(metadata, "commonName"),
+                        previousScientific = util.findMeta(metadata, "scientificName") or '',
                         fileName = photo:getFormattedMetadata("fileName"),
                     }
                 end
@@ -102,6 +112,8 @@ function lookupSpeciesLibraryItem.lookup()
                 if override == "ok" then
                     updatesToApply[#updatesToApply + 1] = update
                 end
+            elseif update.previousScientific ~= update.newScientific then
+                updatesToApply[#updatesToApply + 1] = update
             end
         end
 

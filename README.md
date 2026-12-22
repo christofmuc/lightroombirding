@@ -32,7 +32,7 @@ Select a photograph in the Library module. Open the **Metadata** panel and choos
 
 ### Fill names automatically from keywords
 
-Already organizing your photos with bird keywords? Set up a parent keyword containing your species keywords. The keyword name is the common name, and its first synonym supplies the scientific name.
+Already organizing your photos with bird keywords? Set up a parent keyword containing your species keywords. The keyword name is the common name, and a synonym in scientific-name format supplies the scientific name.
 
 For example, a small keyword hierarchy could look like this:
 

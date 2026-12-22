@@ -51,7 +51,7 @@ Birds
         synonym: Parus major
 ```
 
-To enter a scientific name, right-click the species keyword, choose **Edit Keyword** or **Edit Keyword Tag** (depending on your Lightroom version), and enter the scientific name in **Synonyms**. Use it as the first synonym. The plug-in uses the keyword's own name as the common name, and its first synonym as the scientific name.
+To enter a scientific name, right-click the species keyword, choose **Edit Keyword** or **Edit Keyword Tag** (depending on your Lightroom version), and enter the scientific name in **Synonyms**. The plug-in uses the keyword's own name as the common name and selects the first synonym matching a scientific binomial or trinomial (capitalized genus, lowercase species and optional subspecies). Keep a single scientific name per keyword to avoid ambiguity.
 
 If you already maintain a bird keyword list, reuse it. Lightroom supports importing keyword lists from text files via **Metadata > Import Keywords**. See Adobe's [keyword documentation](https://helpx.adobe.com/lightroom-classic/desktop/organize-photos-in-lightroom-classic/keywords.html) for creating, nesting and importing keywords.
 
@@ -79,7 +79,7 @@ The screenshot uses an existing hierarchy named **North American Birds by family
 The command processes the selected photos and reports how many species entries it found and how many photos it updated. In this example, applying the Reddish Egret keyword to one Florida photograph fills both names automatically.
 
 ![Successful lookup of one species in one photograph](images/lookup-result.jpg)
-Run it again after changing the assigned species keywords. If only a scientific synonym changed, edit the scientific name manually or clear the common name before running the command again, since updates are currently triggered by a change to the common-name field.
+Run it again after changing the assigned species keywords or their scientific synonyms. Both metadata fields are refreshed when their derived values change.
 
 For photos containing multiple species, the plug-in stores comma-separated names. Supply a scientific synonym for every species and keep the order of the common and scientific lists aligned. The export currently applies the same count and comments to each species in a multi-species photo.
 
@@ -156,8 +156,8 @@ The Already on eBird flag records a local export choice. Check your actual eBird
 | --- | --- |
 | No Birding and eBird metadata view | Confirm the plug-in is enabled in Plug-in Manager, then return to Library and open the Metadata panel's view menu. |
 | No names filled by Determine Species from Keywords | Check the selected photos have assigned leaf species keywords under the configured parent keyword. |
-| Scientific name is blank | Check the first synonym of the species keyword. |
-| Scientific synonym changed but the field stays the same | Edit the scientific field manually, or clear the common name and run the lookup again. |
+| Scientific name is blank | Check that the species keyword has a synonym in scientific-name format. |
+| Scientific synonym changed but the field stays the same | Run Determine Species from Keywords again. |
 | Region-code update fails | Check connectivity and retry. Download the workbook manually and select it with Browse if necessary. |
 | Export contains no rows | Check species names, photo selection and the Already on eBird flag. |
 | eBird rejects the file | Review the current Record Format requirements, especially protocol, dates, locations and CSV columns. |

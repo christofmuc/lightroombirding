@@ -10,6 +10,7 @@
 - Added importer tests covering workbook conversion, region codes, malformed data and legacy CSV mappings.
 - Updated geographic-code lookup for eBird export and corrected filename concatenation in species comments.
 - Verified species-name lookup with a real Reddish Egret photograph in Lightroom Classic.
+- Fixed scientific-name lookup when keywords contain conservation-status synonyms, refreshed changed scientific names on repeat lookup, and preserved species alignment when a scientific name is missing.
 
 ### Documentation and distribution
 
