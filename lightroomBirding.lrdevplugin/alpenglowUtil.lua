@@ -1,119 +1,102 @@
+-- Copyright (c) 2014-2025 Christof Ruch
+-- SPDX-License-Identifier: MIT
+
 util = {}
 
--- http://lua-users.org/wiki/StringTrim
-function util.trim(s)
-  return (s:gsub("^%s*(.-)%s*$", "%1"))
+function util.trim(value)
+    local first = value:find('%S')
+    if first == nil then return '' end
+    local last = #value
+    while value:sub(last, last):match('%s') do
+        last = last - 1
+    end
+    return value:sub(first, last)
 end
 
--- Compatibility: Lua-5.0 (from http://lua-users.org/wiki/SplitJoin)
-function util.split(str, delim, maxNb)
-    if str == nil then
-        return nil
-    end
-
-    -- Eliminate bad cases...
-    if string.find(str, delim) == nil then
-        return { str }
-    end
-    if maxNb == nil or maxNb < 1 then
-        maxNb = 0    -- No limit
-    end
-    local result = {}
-    local pat = "(.-)" .. delim .. "()"
-    local nb = 0
-    local lastPos
-    for part, pos in string.gmatch(str, pat) do
-        nb = nb + 1
-        result[nb] = part
-        lastPos = pos
-        if nb == maxNb then break end
-    end
-    -- Handle the last field
-    if nb ~= maxNb then
-        result[nb + 1] = string.sub(str, lastPos)
-    end
-    return result
-end
-
-function util.switch(c)
-  local swtbl = {
-    casevar = c,
-    caseof = function (self, code)
-      local f
-      if (self.casevar) then
-        f = code[self.casevar] or code.default
-      else
-        f = code.missing or code.default
-      end
-      if f then
-        if type(f)=="function" then
-          return f(self.casevar,self)
-        else
-          error("case "..tostring(self.casevar).." not a function")
+function util.split(value, delimiter, limit)
+    if value == nil then return nil end
+    local fields = {}
+    local cursor = 1
+    local search = 1
+    while search <= #value + 1 do
+        local first, last = value:find(delimiter, search)
+        if first == nil then break end
+        fields[#fields + 1] = value:sub(cursor, first - 1)
+        if limit and limit >= 1 and #fields == limit then
+            return fields
         end
-      end
+        cursor = last + 1
+        search = math.max(cursor, first + 1)
     end
-  }
-  return swtbl
+    fields[#fields + 1] = value:sub(cursor)
+    return fields
 end
 
-function util.isempty(s)
-    return s == nil or s == ''
+local function dispatch(self, cases)
+    local key = self.casevar or 'missing'
+    local handler = cases[key] or cases.default
+    if not handler then return nil end
+    assert(type(handler) == 'function', 'case ' .. tostring(self.casevar) .. ' not a function')
+    return handler(self.casevar, self)
 end
 
-function util.writeIfNotNil(file, value, default)
-    if not util.isempty(value) then
-        file:write(value .. ",")
-    else
-        if not util.isempty(default) then
-            file:write(default .. ",")
-        else
-            file:write(",")
-        end
+function util.switch(value)
+    return {casevar = value, caseof = dispatch}
+end
+
+function util.isempty(value)
+    return value == '' or value == nil
+end
+
+function util.writeIfNotNil(writer, value, fallback)
+    if util.isempty(value) then value = fallback end
+    if util.isempty(value) then value = '' end
+    writer:write(value .. ',')
+end
+
+function util.findMeta(entries, id)
+    for _, entry in pairs(entries) do
+        if id == entry.id then return entry.value end
     end
 end
 
-function util.findMeta(metadata, key)
-    for key2, value in pairs(metadata) do
-        if value['id'] == key then
-            return value['value']
-        end
-    end
-    return nil
-end
-
--- http://www.lua.org/pil/20.4.html
-function util.fromCSV(s)
-    s = s .. ',' -- ending comma
-    local t = {} -- table to collect fields
-    local fieldstart = 1
+-- Parse one CSV record, preserving empty fields and escaped quotation marks.
+function util.fromCSV(record)
+    local fields = {}
+    local position = 1
     repeat
-        -- next field is quoted? (start with `"'?)
-        if string.find(s, '^"', fieldstart) then
-            local a, c
-            local i = fieldstart
-            repeat
-                -- find closing quote
-                a, i, c = string.find(s, '"("?)', i + 1)
-                until c ~= '"' -- quote not followed by quote?
-            if not i then error('unmatched "') end
-            local f = string.sub(s, fieldstart + 1, i - 1)
-            table.insert(t, (string.gsub(f, '""', '"')))
-            fieldstart = string.find(s, ',', i) + 1
-        else -- unquoted; find next comma
-            local nexti = string.find(s, ',', fieldstart)
-            table.insert(t, string.sub(s, fieldstart, nexti - 1))
-            fieldstart = nexti + 1
+        local field = {}
+        if record:sub(position, position) == '"' then
+            position = position + 1
+            while true do
+                assert(position <= #record, 'unmatched "')
+                local character = record:sub(position, position)
+                position = position + 1
+                if character == '"' then
+                    if record:sub(position, position) ~= '"' then break end
+                    position = position + 1
+                end
+                field[#field + 1] = character
+            end
+        else
+            while position <= #record and record:sub(position, position) ~= ',' do
+                field[#field + 1] = record:sub(position, position)
+                position = position + 1
+            end
         end
-        until fieldstart > string.len(s)
-    return t
+        fields[#fields + 1] = table.concat(field)
+        local separator = record:find(',', position, true)
+        if separator == nil then return fields end
+        position = separator + 1
+    until false
 end
 
--- http://stackoverflow.com/questions/1405583/concatenation-of-strings-in-lua
-function util.concat(s, delim)
-    local t = {}
-    for k,v in ipairs(s) do
-        t[#t+1] = tostring(v)
+function util.concat(values, separator)
+    local result = {}
+    local index = 1
+    while values[index] ~= nil do
+        result[index] = tostring(values[index])
+        index = index + 1
     end
-    return table.concat(t, delim)
+    return table.concat(result, separator)
 end

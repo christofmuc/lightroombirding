@@ -26,32 +26,8 @@ require'alpenglowUtil'
 -- These functions are used to read in the eBird table of country and state codes that need to be used by the export
 --
 
-local stateMap = {}
-local countryMap = {}
-local allowedCodes = {}
-
-local function readStateAndCountryCodes()
-    local file = assert(io.open(pluginPrefs.stateAndCountryCodeTable, "r"))
-    for line in file:lines() do
-        local table = util.fromCSV(line)
-        if table[4] == "State" then
-            if not stateMap[table[3]] then
-                stateMap[table[3]] = {}
-            end
-            stateMap[table[3]][table[2]] = table[1]
-
-            if table[5] ~= nil then
-                -- Adding potential 5th column with alternate names
-                stateMap[table[3]][table[5]] = table[1]
-            end
-
-        elseif table[4] == "Country" then
-            countryMap[table[3]] = table[1]
-            allowedCodes[table[1]] = true
-        end
-    end
-    file:close()
-end
+local RegionCodes = require 'RegionCodes'
+local LrFileUtils = import 'LrFileUtils'
 
 --
 -- Main module - exportToEbird
@@ -64,7 +40,12 @@ function exportToEbirdLibraryItem.export(exportedFileName, exportAlreadyExported
         local totalExportedItems = 0
         local photosToMark = {}
 
-        readStateAndCountryCodes()
+        local mappingPath = pluginPrefs.stateAndCountryCodeTable
+        if not mappingPath or mappingPath == '' or not LrFileUtils.exists(mappingPath) then
+            LrDialogs.message('eBird region codes required', 'Open Plug-in Manager and choose Update from eBird, or select an existing CSV.', 'warning')
+            return
+        end
+        local stateMap, countryMap, allowedCodes, countryNames = RegionCodes.read(mappingPath)
 
         local file = assert(io.open(exportedFileName, "w"))
 
@@ -151,15 +132,14 @@ function exportToEbirdLibraryItem.export(exportedFileName, exportAlreadyExported
                             -- State and Country have to match specific codes
                             local stateFromMeta = photo:getFormattedMetadata('stateProvince')
                             local countryFromMeta = photo:getFormattedMetadata('country')
+                            local countryCodeFromMeta = photo:getFormattedMetadata('isoCountryCode')
                             local state
-                            if stateMap[countryFromMeta] then
-                                state = stateMap[countryFromMeta][stateFromMeta]
-                            end
+                            local states = stateMap[countryNames[countryCodeFromMeta]] or stateMap[countryFromMeta]
+                            if states then state = states[stateFromMeta] end
                             util.writeIfNotNil(file, state, " ")
 
                             -- Country
                             local countryCode
-                            local countryCodeFromMeta = photo:getFormattedMetadata('isoCountryCode')
                             if not util.isempty(countryCodeFromMeta) then
                                 if allowedCodes[countryCodeFromMeta] == nil then
                                     Debug.logn("Country code " .. countryCodeFromMeta .. " of photo " .. photo:getFormattedMetadata("fileName") .. " is not in the list of all country codes, using it anyway")

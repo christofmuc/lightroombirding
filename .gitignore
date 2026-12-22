@@ -1,5 +1,8 @@
-
 /lightroomBirding.lrdevplugin/debug.log
-/build
-/dist
-/.idea/workspace.xml
+/build/
+/dist/
+/.idea/
+*.iml
+/third_party/pre-processor/javapc.jar
+/lightroomBirding.lrdevplugin/StateCountryCodes.csv
+__pycache__/
