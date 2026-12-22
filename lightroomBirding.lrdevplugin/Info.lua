@@ -18,11 +18,5 @@ return {
             title = LOC"$$$/LightroomBirding/ExportToEbird=Export birding info to eBird",
             file = "export.lua",
         },
--- #ifndef DISTRIBUTE_DEBUG
-        {
-            title = "Debug",
-            file = "DebugScript.lua",
-        },
--- #endif
     },
 }

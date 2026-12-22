@@ -7,6 +7,9 @@
 --
 -- From Lua distribution (etc/strict.lua)
 --
+-- 5/18/24: JRE modified to not clear mt.__declared if it already exists.
+-- This allows "strict.lua" to be reloaded by my Require without losing
+-- the global declarations.
 
 local getinfo, error, rawset, rawget = debug.getinfo, error, rawset, rawget
 
@@ -16,7 +19,7 @@ if mt == nil then
   setmetatable(_G, mt)
 end
 
-mt.__declared = {}
+mt.__declared = mt.__declared or {}
 
 local function what ()
   local d = getinfo(3, "S")

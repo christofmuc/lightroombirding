@@ -19,14 +19,15 @@ local pluginPrefs = import'LrPrefs'.prefsForPlugin()
 function getListOfKeywords()
     LrTasks.startAsyncTask(Debug.showErrors(function(context)
         local catalog = LrApplication.activeCatalog()
-        local toplevel = catalog:getKeywords()
-
         local alltoplevel = {}
-        local n = 1
-        for key, keyword in pairs(toplevel) do
-            alltoplevel[n] = keyword:getName()
-            n = n + 1
-        end
+
+        catalog:withReadAccessDo(function(context)
+            local toplevel = catalog:getKeywords()
+            for _, keyword in pairs(toplevel) do
+                alltoplevel[#alltoplevel + 1] = keyword:getName()
+            end
+        end)
+
         selectKeywordDialog(alltoplevel)
     end))
 end

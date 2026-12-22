@@ -1,0 +1,32 @@
+name: Test and build Lightroom plugin
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install lupa==2.9
+      - name: Run Lua utility tests
+        run: python -c "from lupa.lua51 import LuaRuntime; LuaRuntime().execute(open('tests/alpenglowUtil_test.lua', encoding='utf-8').read())"
+      - name: Run importer tests
+        run: python -m unittest discover -s tests -p '*_test.py' -v
+      - name: Build plugin distribution
+        run: python build.py
+      - name: Upload plugin distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightroomBirding
+          path: dist/LightroomBirding-*.lrplugin.zip
+          if-no-files-found: error

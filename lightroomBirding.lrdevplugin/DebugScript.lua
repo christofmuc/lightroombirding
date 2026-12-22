@@ -24,6 +24,9 @@ local LrPrefs = import 'LrPrefs'
 local LrTasks = import 'LrTasks'
 local LrView = import 'LrView'
 
+local Util = require 'Util'
+
+local arrayFilter = Util.arrayFilter
 local bind = LrView.bind
 local f = LrView.osFactory()
 local prefs = LrPrefs.prefsForPlugin ()
@@ -68,6 +71,7 @@ function showWindow () LrFunctionContext.callWithContext ("", function (context)
         prop.clearPrefs = (prefs.debugClearPrefs == nil) and  
             true or prefs.debugClearPrefs
         prop.filename = prefs.debugScriptFilename or ""
+        prop.recentFiles = prefs.debugRecentFiles or {}
 
         local verb = LrDialogs.presentModalDialog {title = "Debug Script", 
             actionVerb = "Run", cancelVerb = "Close", 
@@ -76,8 +80,8 @@ function showWindow () LrFunctionContext.callWithContext ("", function (context)
             bind_to_object = prop, spacing = f:control_spacing (),
             f:static_text {title = TopText},
             f:row {
-                f:edit_field {value = bind ("filename"), width_in_chars = 30,
-                    immediate = true},
+                f:combo_box {value = bind ("filename"), width_in_chars = 45,
+                    immediate = true, items = prop.recentFiles},
                 f:push_button {title = "Browse...", 
                     action = showErrors (browsePush)}},
             f:checkbox {title = "Show new globals (likely mistakes)",
@@ -112,7 +116,16 @@ function showWindow () LrFunctionContext.callWithContext ("", function (context)
         
         if verb == "cancel" then break end
 
-        if prop.filename == "" then
+        if prop.filename ~= "" then 
+            prop.recentFiles = arrayFilter (prop.recentFiles, function (f)
+                return f ~= prop.filename end)
+            table.insert (prop.recentFiles, 1, prop.filename)
+            while #prop.recentFiles > 20 do table.remove (prop.recentFiles) end
+            end
+        prefs.debugRecentFiles = prop.recentFiles
+
+        if verb == "options" then
+        elseif prop.filename == "" then
             LrDialogs.message ("Enter a file to be loaded")
         else
             local success, result, filenameGlobals = loadFile (prop.filename)
@@ -294,5 +307,5 @@ function showErrors (func)
     end
 
 
-showWindow ()        
+LrTasks.startAsyncTask (showErrors (showWindow))
         

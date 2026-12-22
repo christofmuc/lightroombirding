@@ -30,81 +30,96 @@ local lookupSpeciesLibraryItem = {}
 function lookupSpeciesLibraryItem.lookup()
     LrTasks.startAsyncTask(Debug.showErrors(function(context)
         local catalog = LrApplication.activeCatalog()
-        local selected = catalog:getTargetPhotos()
         local speciesFound = 0
         local writtenPhotos = 0
         local abort = false
+        local selectedCount = 0
+        local pendingUpdates = {}
 
         -- Reset prompt dialog, as this is not supposed to be a global selection
         LrDialogs.resetDoNotShowFlag(doNotShowKey)
 
-        for key, photo in pairs(selected) do
-            local keywords = photo:getRawMetadata('keywords')
-            local metadata = photo:getRawMetadata('customMetadata')
+        catalog:withReadAccessDo(function(context)
+            local selected = catalog:getTargetPhotos()
+            selectedCount = #selected
+            for _, photo in ipairs(selected) do
+                local keywords = photo:getRawMetadata('keywords')
+                local metadata = photo:getRawMetadata('customMetadata')
 
-            -- Find out if this photo has a keyword that is part of our species hierarchy
-            local species = {}
-            local n = 1
-            for key, word in pairs(keywords) do
-                if next(word:getChildren()) == nil then
-                    -- have found leaf node keyword, is it a bird?
-                    if isInBirdNameHierarchy(word) then
-                        species[n] = word
-                        n = n + 1
-                        speciesFound = speciesFound + 1
-                    end
-                end
-            end
-
-            -- If it is, then find out the common and the scientific names of the birds
-            local commonNames = {}
-            local scientificNames = {}
-            for key, s in pairs(species) do
-                commonNames[#commonNames + 1] = s:getName()
-                local synonyms = s:getSynonyms()
-                if not util.isempty(synonyms[1]) then
-                    scientificNames[#scientificNames + 1] = synonyms[1]
-                end
-            end
-            local allCommonNames = util.concat(commonNames, ', ')
-            local allScientificNames = util.concat(scientificNames, ', ')
-            if not util.isempty(allCommonNames) then
-                catalog:withWriteAccessDo("LightroomBirding copying species information", Debug.showErrors(function(context)
-                    local previousCommonName = util.findMeta(metadata, "commonName")
-
-                    if previousCommonName ~= allCommonNames then
-                        local override = "ok"
-                        if not util.isempty(previousCommonName) then
-                            override = LrDialogs.promptForActionWithDoNotShow{
-                                message = "Overwrite '" .. previousCommonName .. "' with '" .. allCommonNames .. "'?",
-                                info = "The common name metadata field of file " .. photo:getFormattedMetadata("fileName") .. " has already been assigned a value. Please choose whether you want " ..
-                                        " to overwrite the values",
-                                actionPrefKey = doNotShowKey,
-                                verbBtns = { { label = "Yes", verb = "ok" }, { label = "No", verb = "no" } }
-                            }
-                            if override == false then
-                                abort = true
-                                return
-                            end
-                        end
-                        if override == "ok" then
-                            local iii
-                            --noinspection UnassignedVariableAccess
-                            photo:setPropertyForPlugin(_PLUGIN, "commonName", allCommonNames)
-                            --noinspection UnassignedVariableAccess
-                            photo:setPropertyForPlugin(_PLUGIN, "scientificName", allScientificNames)
-                            writtenPhotos = writtenPhotos + 1
+                -- Find out if this photo has a keyword that is part of our species hierarchy
+                local species = {}
+                for _, word in pairs(keywords) do
+                    if next(word:getChildren()) == nil then
+                        -- have found leaf node keyword, is it a bird?
+                        if isInBirdNameHierarchy(word) then
+                            species[#species + 1] = word
+                            speciesFound = speciesFound + 1
                         end
                     end
-                end))
-            end
+                end
 
-            if abort then
-                return
+                -- If it is, then find out the common and the scientific names of the birds
+                local commonNames = {}
+                local scientificNames = {}
+                for _, s in ipairs(species) do
+                    commonNames[#commonNames + 1] = s:getName()
+                    local synonyms = s:getSynonyms()
+                    if not util.isempty(synonyms[1]) then
+                        scientificNames[#scientificNames + 1] = synonyms[1]
+                    end
+                end
+                local allCommonNames = util.concat(commonNames, ', ')
+                local allScientificNames = util.concat(scientificNames, ', ')
+                if not util.isempty(allCommonNames) then
+                    pendingUpdates[#pendingUpdates + 1] = {
+                        photo = photo,
+                        newCommon = allCommonNames,
+                        newScientific = allScientificNames,
+                        previousCommon = util.findMeta(metadata, "commonName"),
+                        fileName = photo:getFormattedMetadata("fileName"),
+                    }
+                end
+            end
+        end)
+
+        local updatesToApply = {}
+        for _, update in ipairs(pendingUpdates) do
+            if update.previousCommon ~= update.newCommon then
+                local override = "ok"
+                if not util.isempty(update.previousCommon) then
+                    override = LrDialogs.promptForActionWithDoNotShow{
+                        message = "Overwrite '" .. update.previousCommon .. "' with '" .. update.newCommon .. "'?",
+                        info = "The common name metadata field of file " .. update.fileName .. " has already been assigned a value. Please choose whether you want " ..
+                                " to overwrite the values",
+                        actionPrefKey = doNotShowKey,
+                        verbBtns = { { label = "Yes", verb = "ok" }, { label = "No", verb = "no" } }
+                    }
+                    if override == false then
+                        abort = true
+                        break
+                    end
+                end
+                if override == "ok" then
+                    updatesToApply[#updatesToApply + 1] = update
+                end
             end
         end
-        --noinspection UnassignedVariableAccess
-        LrDialogs.message("Found " .. speciesFound .. " species in " .. #selected .. " photo(s), updated " .. writtenPhotos .. " photo(s)")
+
+        if abort then
+            return
+        end
+
+        if #updatesToApply > 0 then
+            catalog:withWriteAccessDo("LightroomBirding copying species information", Debug.showErrors(function(context)
+                for _, update in ipairs(updatesToApply) do
+                    update.photo:setPropertyForPlugin(_PLUGIN, "commonName", update.newCommon)
+                    update.photo:setPropertyForPlugin(_PLUGIN, "scientificName", update.newScientific)
+                    writtenPhotos = writtenPhotos + 1
+                end
+            end))
+        end
+
+        LrDialogs.message("Found " .. speciesFound .. " species in " .. selectedCount .. " photo(s), updated " .. writtenPhotos .. " photo(s)")
     end))
 end
 

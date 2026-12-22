@@ -11,6 +11,6 @@ end
 initIfEmpty("exportFileName", "new_ebird_sightings.csv")
 initIfEmpty("exportAlreadyExported", "No")
 initIfEmpty("markAsExported", "Yes")
-initIfEmpty("stateAndCountryCodeTable", LrPathUtils.child (_PLUGIN.path, "StateCountryCodes.csv"))
+initIfEmpty("stateAndCountryCodeTable", "")
 initIfEmpty("lastDirectory", _PLUGIN.path)
 initIfEmpty("speciesParentKeyword", "Birds")

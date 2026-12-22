@@ -12,6 +12,9 @@ local LrPathUtils = import'LrPathUtils'
 local pluginPrefs = import'LrPrefs'.prefsForPlugin()
 
 require'KeywordSelectionDialog'
+local RegionCodes = require 'RegionCodes'
+local LrTasks = import 'LrTasks'
+local LrFileUtils = import 'LrFileUtils'
 
 PluginManager = {}
 function PluginManager.sectionsForTopOfDialog(f, p)
@@ -62,8 +65,8 @@ function PluginManager.sectionsForTopOfDialog(f, p)
                         title = "Browse",
                         action = function()
                             local stateTable = LrDialogs.runOpenPanel({
-                                title = "Select CSV file with the state and country codes",
-                                requiredFileType = "csv",
+                                title = "Select eBird XLSX workbook or region code CSV",
+                                fileTypes = { "csv", "xlsx" },
                                 allowsMultipleSelection = false,
                                 canChooseDirectories = false,
                                 canCreateDirectories = false,
@@ -72,15 +75,28 @@ function PluginManager.sectionsForTopOfDialog(f, p)
                                 initialDirectory = pluginPrefs.lastDirectory
                             })
                             if stateTable then
-                                pluginPrefs.stateAndCountryCodeTable = stateTable[1]
+                                local path = stateTable[1]
+                                if LrPathUtils.extension(path):lower() == 'xlsx' then
+                                    LrTasks.startAsyncTask(function()
+                                        local imported, countries, states = RegionCodes.importWorkbook(LrFileUtils.readFile(path))
+                                        pluginPrefs.stateAndCountryCodeTable = imported
+                                        LrDialogs.message('eBird region codes imported', countries .. ' countries, ' .. states .. ' states/provinces')
+                                    end)
+                                else
+                                    pluginPrefs.stateAndCountryCodeTable = path
+                                end
                                 pluginPrefs.lastDirectory = LrPathUtils.parent(stateTable[1])
                             end
                         end
                     },
                     f:push_button{
-                        title = "Default",
+                        title = "Update from eBird",
                         action = function()
-                            pluginPrefs.stateAndCountryCodeTable = LrPathUtils.child(_PLUGIN.path, "StateCountryCodes.csv")
+                            LrTasks.startAsyncTask(function()
+                                local path, countries, states = RegionCodes.download()
+                                pluginPrefs.stateAndCountryCodeTable = path
+                                LrDialogs.message('eBird region codes updated', countries .. ' countries, ' .. states .. ' states/provinces')
+                            end)
                         end
                     }
                 },
