@@ -1,72 +1,68 @@
-lightroombirding
-================
+# Lightroom Birding
 
-Lightroom Birding Plugin - including eBird export functionality
+Keep a record of the birds you photograph, directly in Adobe Lightroom Classic. Lightroom Birding adds species names, observation counts and birding notes to your photo catalog, and helps you prepare sightings for eBird.
 
-##Version History
+![A Reddish Egret photographed in Florida, with Lightroom Birding showing its common name, scientific name and count](docs/images/bird-and-metadata.png)
 
-###20140202
+*Reddish Egret (Egretta rufescens) in Florida. The plug-in filled both species names from the photograph's Lightroom keyword.*
 
-* Fixed name of `Svalbard` to be `Svalbard and Jan Mayen`, as it is returned by the Google Reverse Geocoding 
-* Added option in eBird export to select whether the file name of the photo should go into the species' comment 
-* Allowed one photo to contain more than one bird species by using comma separated lists 
-* Much more robust UI (plus actual feedback) when searching the keywords for species names
+**[Download the plug-in](https://github.com/christofmuc/lightroombirding/releases)** · **[Read the illustrated user guide](docs/USER_GUIDE.md)**
 
-###20140120
+## What can I do with it?
 
-* Initial Release
+- Record common and scientific bird names, counts and comments alongside your photographs.
+- Automatically fill species names from your existing Lightroom bird keywords.
+- Search and browse the bird metadata in your catalog.
+- Prepare a CSV of selected sightings for review and import into eBird.
 
-## Installation
+Lightroom Birding works with the species you identify and the keyword hierarchy you maintain in your Lightroom Classic catalog. You can also enter species names directly.
 
-In Lightroom Classic, open File > Plug-in Manager, choose Add and select the
-`lightroomBirding.lrdevplugin` directory. The source plugin requires no build.
+## Install Lightroom Birding
+
+1. Download the ZIP from [GitHub Releases](https://github.com/christofmuc/lightroombirding/releases).
+2. Extract the `LightroomBirding.lrplugin` folder to a permanent location.
+3. In Lightroom Classic, choose **File > Plug-in Manager**, click **Add** and select that folder.
+4. Check that the plug-in is enabled and click **Done**.
+
+## Start with one bird photograph
+
+Select a photograph in the Library module. Open the **Metadata** panel and choose **Birding and eBird** from the metadata view menu. Enter the bird's common name, scientific name, count and any useful comments.
+
+![The Lightroom Birding metadata display with Reddish Egret and Egretta rufescens filled in](docs/images/metadata-panel.png)
+
+### Fill names automatically from keywords
+
+Already organizing your photos with bird keywords? Set up a parent keyword containing your species keywords. The keyword name is the common name, and its first synonym supplies the scientific name.
+
+For example, a small keyword hierarchy could look like this:
+
+```text
+Birds
+└── Herons and egrets
+    └── Reddish Egret
+        synonym: Egretta rufescens
+```
+
+Configure the parent keyword in **File > Plug-in Manager > Lightroom Birding**. Apply the species keyword to photos, select them, then choose **File > Plug-in Extras > Determine Species from Keywords**.
+
+![Lightroom Birding commands in the Plug-in Extras menu](docs/images/plugin-commands.png)
+
+The plug-in fills the common and scientific name fields for the selected photos. It reports how many photos were updated.
+
+## Export observations to eBird
+
+In the plug-in settings, click **Update from eBird** to download the geographic code table. Select your observations, then choose **File > Plug-in Extras > Export birding info to eBird**. Choose a CSV filename and review the export options.
+
+![Lightroom Birding eBird export options](docs/images/export-dialog.png)
+
+Review your exported records before uploading them to eBird using its spreadsheet import tool. The [illustrated user guide](docs/USER_GUIDE.md#5-prepare-an-ebird-export) explains observation details, export options and the compatibility checks required by the current eBird format.
+
+## Documentation
+
+- [Illustrated user guide](docs/USER_GUIDE.md) — installation, keyword setup, metadata reference, eBird export and troubleshooting.
+- [Development and release](docs/DEVELOPMENT.md) — building, testing and publishing the plug-in.
+- [Version history](CHANGELOG.md)
 
 ## License
 
-Original Lightroom Birding code is licensed under the [MIT License](LICENSE).
-See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled components and
-outstanding provenance checks.
-
-## eBird region codes
-
-Before using eBird export, open the plug-in settings and click **Update from
-eBird** to download and import the official region-code spreadsheet. The plug-in
-stores the converted country and state/province codes locally for offline use.
-You can also use **Browse** to import an XLSX downloaded from the [eBird import
-help page](https://support.ebird.org/en/support/solutions/articles/48000907878)
-or select an existing compatible CSV. The import uses the system `tar` utility
-(available on current Windows and macOS versions). Excel is unnecessary.
-
-## Tests
-
-Run `lua tests/alpenglowUtil_test.lua` from the repository root for the utility
-compatibility tests. For the region importer tests, install the development-only
-Python package `lupa` (`python -m pip install lupa`) and run
-`python -m unittest discover -s tests -p '*_test.py'`.
-The importer tests use synthetic spreadsheet data and a mock of Lightroom's XML
-interface. Set the environment variable `EBIRD_WORKBOOK` to the path of a locally
-downloaded official XLSX to include the real-workbook test.
-
-## Building a distribution
-
-Run `python build.py` with Python 3.12 or newer. The script creates an installable
-`dist/LightroomBirding-YYYYMMDD.lrplugin.zip` containing Lua source and license
-notices. Use `--version 2026.1` to choose a version. Extract the archive and add
-the enclosed `LightroomBirding.lrplugin` folder in Lightroom's Plug-in Manager.
-The build uses only Python's standard library and leaves the source manifest
-untouched. GitHub Actions runs the tests and uploads the ZIP as a workflow artifact.
-
-## Publishing a release
-
-Push a version tag beginning with `v`, for example:
-
-```sh
-git tag -a v1.0.0 -m "Lightroom Birding v1.0.0"
-git push origin v1.0.0
-```
-
-GitHub Actions runs the tests, builds the tagged source with the tag as the
-plugin version, and publishes a GitHub Release with generated notes and the
-`LightroomBirding-v1.0.0.lrplugin.zip` asset. The release job runs only after a
-successful test and build job. Ordinary branch builds continue to produce
-workflow artifacts.
+Lightroom Birding is open source under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled components and attribution.
