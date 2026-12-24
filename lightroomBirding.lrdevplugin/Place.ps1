@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Place,
     [switch]$Online,
-    [string]$Cache = (Join-Path $env:LOCALAPPDATA 'BIDPIPE\Places')
+    [string]$Cache
 )
 $ErrorActionPreference = 'Stop'
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
@@ -14,7 +14,11 @@ if (!$term -or $term.Length -gt 120) { throw 'Enter a place name of up to 120 ch
 # includes the cross-border lake, its shore and the adjacent Seewinkel.
 $country = $null
 $box = $null
-if ($term -in 'neusiedler see','neusiedlersee','lake neusiedl','lake neusiedler see','ferto to',('fert'+[char]337+' t'+[char]243)) {
+if ($term -in 'austria','at',([string][char]246 + 'sterreich')) {
+    $country = 'AT'
+    $id = 'country-AT'
+    $label = 'Austria'
+} elseif ($term -in 'neusiedler see','neusiedlersee','lake neusiedl','lake neusiedler see','ferto to',('fert'+[char]337+' t'+[char]243)) {
     $id = 'neusiedler-see'
     $label = 'Neusiedler See and Seewinkel (AT/HU)'
     $box = @(47.60,47.99,16.55,17.06)
@@ -34,9 +38,22 @@ if ($term -in 'neusiedler see','neusiedlersee','lake neusiedl','lake neusiedler 
         finally { $hash.Dispose() }
     }
 }
+# Lightroom can inherit a different environment from a terminal. Prefer the
+# Windows known folder, then the inherited cache and local offline files.
+$roots = if ($Cache) { $Cache } else {
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($local) { Join-Path $local 'BIDPIPE\Places' }
+    if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'BIDPIPE\Places' }
+    Join-Path $PSScriptRoot 'Places'
+}
+$roots = @($roots | Select-Object -Unique)
+$Cache = $roots[0]
+foreach ($rootPath in $roots) {
+    $candidate = Join-Path $rootPath "$id.json"
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+}
 $file = Join-Path $Cache "$id.json"
-if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
-if (!$Online) { throw 'Place not cached. Enable online lookup for the first run with this name.' }
+if (!$Online) { throw "No local $id.json in $($roots -join ', '). Enable online lookup to populate the cache." }
 
 function Get-Json([string]$Url) {
     $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 35 -UserAgent 'LightroomBirding-BIDPIPE/1.0 (local bird identification)'

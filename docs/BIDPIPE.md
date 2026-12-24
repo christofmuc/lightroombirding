@@ -26,9 +26,9 @@ Enter one place for the whole selection, even if the photos have no GPS. This is
 
 - Enter Austria, Österreich or AT for the country. Neusiedler See and Lake Neusiedl use the same cross-border rectangle including Seewinkel (47.60–47.99 N, 16.55–17.06 E).
 - For a new name, enable online lookup once. Recognized countries use their ISO code. Other town names are sent to [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api). A country suffix like “Illmitz, AT” can resolve ambiguity. A unique match uses a roughly 50 km square. Check the resolved place in the report.
-- The downloader requests monthly counts of georeferenced bird observations from [GBIF](https://techdocs.gbif.org/en/openapi/v1/occurrence) for all twelve months, using only the country or area. No image, individual GPS, catalog ID or capture date is sent. The cache is in %LOCALAPPDATA%\BIDPIPE\Places. Remove a cache file to refresh it on the next online lookup. To preload independently, run Place.ps1 -Place Austria -Online in PowerShell.
+- The downloader requests monthly counts of georeferenced bird observations from [GBIF](https://techdocs.gbif.org/en/openapi/v1/occurrence) for all twelve months, using only the country or area. No image, individual GPS, catalog ID or capture date is sent. The plugin checks the Windows Local Application Data folder under BIDPIPE\Places, then the inherited %LOCALAPPDATA%\BIDPIPE\Places path, then the optional Places directory beside Place.ps1. A successful lookup records the path in place-source.txt and copies the data to place.json. To refresh a cached area, move its file out of all these locations before the next online lookup. To preload independently, run Place.ps1 -Place Austria -Online in PowerShell.
 - Each photo uses its capture month. Missing month, ambiguous name, unavailable network or cache miss leaves the visual ranking available. Development CSV fields include place, location_status, visual_leader and changed_by_place. The interactive report keeps visual and weighted alternatives for each crop.
-- Observation counts reflect observer effort and coverage. They provide a bounded ranking adjustment and cannot establish sighting probability or exclude nonbirds. The model still only proposes birds.
+- Observation counts reflect observer effort and coverage. They provide a bounded ranking adjustment and cannot establish sighting probability or exclude nonbirds. The optional non-bird check uses visual evidence independently of the place hint.
 
 To replay the same weighting, add --occurrences .\000001\place.json to the replay command below if that file exists.
 
@@ -53,6 +53,12 @@ Every successful input leaves a JPEG copy in the report. Keep each run folder to
 ~~~powershell
 .\run-local.ps1 --backend cuda16 --detector mask --recovery-threshold 0.15 --manifest .\000001\manifest.json --report .\replay
 ~~~
+
+## Non-bird review
+
+When the local engine has a nonbirds bundle, it checks the frame and each padded crop separately. A likely non-bird has an empty bird suggestion, plus a review flag and a candidate from the broader taxonomy. Check the image manually. A non-bird in one crop does not veto other crops. Rejected frames cannot supply burst votes. Reports keep the underlying bird rankings in results.json for debugging.
+
+The development CSV records rejected, non_bird_candidate and non_bird_margin. A candidate is the closest alternative even on a bird image. Only a true rejected flag withholds a suggestion. Positive bird references that get rejected count as misses. Unlabeled non-birds stay outside the accuracy denominator. A blank non_bird_vectors value in batches.csv means the extra bundle was unavailable.
 
 ## Reading the evaluation
 

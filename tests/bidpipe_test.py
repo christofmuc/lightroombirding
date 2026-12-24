@@ -153,7 +153,7 @@ class MenuTest(unittest.TestCase):
 class AdapterTest(unittest.TestCase):
     def test_offline_place_aliases(self):
         with tempfile.TemporaryDirectory() as temp:
-            for name, file in [('Austria','country-AT.json'), ('AT','country-AT.json'),
+            for name, file in [('Austria','country-AT.json'), ('AT','country-AT.json'), ('\u00d6sterreich','country-AT.json'),
                                ('Lake Neusiedl','neusiedler-see.json')]:
                 cache = Path(temp)/file
                 cache.touch()
@@ -161,6 +161,21 @@ class AdapterTest(unittest.TestCase):
                     '-ExecutionPolicy','RemoteSigned','-File',PLUGIN/'Place.ps1','-Cache',temp,
                     '-Place',name], text=True)
                 self.assertEqual(Path(result.strip()), cache)
+
+    def test_plugin_local_offline_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            script = root/'Place.ps1'
+            shutil.copyfile(PLUGIN/'Place.ps1', script)
+            (root/'Places').mkdir()
+            import hashlib
+            term = 'test offline place'
+            key = hashlib.sha256(term.encode()).hexdigest().upper()
+            cache = root/'Places'/f'place-{key}.json'
+            cache.touch()
+            result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
+                '-ExecutionPolicy','RemoteSigned','-File',script,'-Place',term], text=True)
+            self.assertEqual(Path(result.strip()), cache)
 
     def test_comparison_joins_by_id(self):
         with tempfile.TemporaryDirectory() as temp:

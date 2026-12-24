@@ -20,6 +20,7 @@ if ($Mode -eq 'lightroom') {
             batch=$Name; photo_id=$e.photo_id; file=$e.source_file; copy=$e.copy; labels=$e.labels
             outcome=$outcome; agreement=$(if ($e.suggestion -and $d.suggestion) { $e.suggestion -eq $d.suggestion })
             embedded=$e.suggestion; lightroom=$d.suggestion
+            embedded_rejected=$e.rejected; lightroom_rejected=$d.rejected
             embedded_score=$e.score; lightroom_score=$d.score
             embedded_regions=$e.regions; lightroom_regions=$d.regions
             embedded_rank=$e.whole_top5_rank; lightroom_rank=$d.whole_top5_rank

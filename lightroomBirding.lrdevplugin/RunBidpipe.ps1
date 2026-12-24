@@ -69,6 +69,7 @@ if ($photos.Count) {
     if ($job.place) {
         try {
             $cache = & "$PSScriptRoot\Place.ps1" -Place $job.place -Online:([bool]$job.online)
+            [IO.File]::WriteAllText("$Batch\place-source.txt", $cache, $utf8)
             Copy-Item -LiteralPath $cache -Destination "$Batch\place.json" -ErrorAction Stop
             $engineArgs += @('--occurrences', "$Batch\place.json")
         } catch {
@@ -120,6 +121,9 @@ function Measure-Photo($entry) {
     $rank = $null
     $regionHit = $null
     if (!$r) { $status = if ($embedded) { 'preview-error' } else { 'render-error' } }
+    elseif ($r.non_bird.rejected) {
+        $status = if ($labels.Count) { 'miss' } else { 'non-bird' }
+    }
     elseif ($labels.Count) {
         $status = if ($labels -contains $r.suggestion.scientific) { 'match' } else { 'miss' }
         $position = 0
@@ -137,13 +141,14 @@ function Measure-Photo($entry) {
         batch=$name; photo_id=$entry.id; source_file=$ref.source; copy=$ref.copy
         labels=($labels -join ', '); label_source=$(if ($labels.Count) { $source })
         status=$status; suggestion=$r.suggestion.scientific; score=$r.suggestion.score
+        rejected=$r.non_bird.rejected; non_bird_candidate=$r.non_bird.scientific; non_bird_margin=$r.non_bird.margin
         method=$r.suggestion_source; whole_top5_rank=$rank; any_region_match=$regionHit
         regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
         detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
         render_error=$entry.error; mode=$job.mode; extraction_ms=$extracted[$entry.id].extraction_ms
         place=$r.occurrence.place; location_status=$r.occurrence.status
         visual_leader=$(if ($r.suggestions) { $r.suggestions[0].scientific })
-        changed_by_place=$(if ($r.weighted) { $r.suggestions[0].id -ne $r.weighted[0].id })
+        changed_by_place=$(if ($r.weighted -and !$r.non_bird.rejected) { $r.suggestions[0].id -ne $r.weighted[0].id })
         width=$r.width; height=$r.height
     }
 }
@@ -152,7 +157,9 @@ $details = foreach ($entry in $job.photos) {
     $filename = if ($entry.original) { [IO.Path]::GetFileName($entry.original) }
         elseif ($entry.file) { [IO.Path]::GetFileName($entry.file) } else { $entry.id }
     $result = $results[$entry.id]
-    $label = if ($result) { "$($result.report_image) | $($result.suggestion.scientific)" }
+    $label = if ($result.non_bird.rejected) {
+        "$($result.report_image) | Likely non-bird ($($result.non_bird.common) $($result.non_bird.scientific))"
+    } elseif ($result) { "$($result.report_image) | $($result.suggestion.scientific)" }
         else { $entry.error }
     '<li>' + [Net.WebUtility]::HtmlEncode("$filename | $label") + '</li>'
 }
@@ -160,13 +167,15 @@ $line = "Batch $name | $($photos.Count) analyzed of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
 elseif ($embedded) { $line += ' | <strong>No usable NEFs. BIDPIPE did not run.</strong>' }
 else { $line += ' | <strong>Lightroom exported no photos. BIDPIPE did not run.</strong> See job.json for render errors.' }
+$rejected = @($results.Values | Where-Object { $_.non_bird.rejected }).Count
+if ($rejected) { $line += " | Likely non-birds $rejected" }
 if ($job.place -and $photos.Count) {
-    $applied = @($report.results | Where-Object { $_.occurrence.status -eq 'available' }).Count
-    $changed = @($report.results | Where-Object { $_.weighted -and $_.suggestions[0].id -ne $_.weighted[0].id }).Count
+    $applied = @($report.results | Where-Object { !$_.non_bird.rejected -and $_.occurrence.status -eq 'available' }).Count
+    $changed = @($report.results | Where-Object { !$_.non_bird.rejected -and $_.weighted -and $_.suggestions[0].id -ne $_.weighted[0].id }).Count
     $resolved = $report.results[0].occurrence.place
     if (!$resolved) { $resolved = $job.place }
     $line += ' | ' + [Net.WebUtility]::HtmlEncode($resolved) + " | Weighted $applied of $($photos.Count), changed $changed top choices"
-    if (!$applied -and !$warning) {
+    if (!($report.results | Where-Object { $_.occurrence.status -eq 'available' }) -and !$warning) {
         $warning = 'Visual only. No matching monthly data for these photos.'
         [IO.File]::WriteAllText("$Batch\place-warning.txt", $warning, $utf8)
     }
@@ -182,6 +191,7 @@ if ($job.trial) {
         mode=$job.mode; extraction_ms=($extracted.Values | Measure-Object -Property extraction_ms -Sum).Sum
         batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
         render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
+        rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
         taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
         labeled=@($rows | Where-Object status -in 'match','miss').Count
