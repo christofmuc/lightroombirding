@@ -14,7 +14,7 @@ PLUGIN_NAME = 'LightroomBirding.lrplugin'
 RUNTIME_FILES = (
     'Info.lua', 'PluginInit.lua', 'PluginInfoProvider.lua', 'PluginManager.lua',
     'KeywordSelectionDialog.lua', 'MetadataDefinitionFile.lua', 'MetadataTagset.lua',
-    'Identify.lua', 'Bidpipe.lua', 'RunBidpipe.ps1', 'Compare.ps1', 'Place.ps1',
+    'Identify.lua', 'Birdpipe.lua', 'RunBirdpipe.ps1', 'Compare.ps1', 'Place.ps1',
     'lookup.lua', 'export.lua', 'RegionCodes.lua', 'alpenglowUtil.lua',
     'Debug.lua', 'Require.lua', 'Util.lua', 'strict.lua', 'Debugging Toolkit.html',
 )

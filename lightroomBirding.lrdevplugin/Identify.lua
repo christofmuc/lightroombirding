@@ -6,20 +6,23 @@ local Date = import 'LrDate'
 local View = import 'LrView'
 local Export = import 'LrExportSession'
 local prefs = import 'LrPrefs'.prefsForPlugin()
-local bridge = require 'Bidpipe'
+local bridge = require 'Birdpipe'
 local child = Paths.child
 
 local function options(context, count)
     local f = View.osFactory()
     local p = import 'LrBinding'.makePropertyTable(context)
     local localConfig = child(_PLUGIN.path, 'launcher.txt')
-    p.launcher = prefs.bidpipeLauncher or ''
+    p.launcher = prefs.birdpipeLauncher or prefs.bidpipeLauncher or ''
     if p.launcher == '' and Files.exists(localConfig) then
         p.launcher = util.trim(Files.readFile(localConfig))
     end
-    p.folder = prefs.bidpipeFolder or child(Paths.getStandardFilePath('documents'), 'BIDPIPE')
-    p.backend = prefs.bidpipeBackend or 'cuda16'
-    p.batch = prefs.bidpipeBatch or 50
+    local docs = Paths.getStandardFilePath('documents')
+    local legacy = prefs.bidpipeFolder
+    if legacy == child(docs, 'BIDPIPE') then legacy = nil end
+    p.folder = prefs.birdpipeFolder or legacy or child(docs, 'Birdpipe')
+    p.backend = prefs.birdpipeBackend or prefs.bidpipeBackend or 'cuda16'
+    p.batch = prefs.birdpipeBatch or prefs.bidpipeBatch or 50
     p.mode = 'embedded'
     p.trial = false
     p.place, p.online = '', false
@@ -38,7 +41,7 @@ local function options(context, count)
     end
     local answer = Dialogs.presentModalDialog {
         title = 'Identify birds in ' .. count .. ' selected photos',
-        actionVerb = 'Run BIDPIPE',
+        actionVerb = 'Run Birdpipe',
         contents = f:column {
             bind_to_object = p, spacing = f:control_spacing(),
             f:row {
@@ -80,10 +83,10 @@ local function options(context, count)
     p.place = util.trim(p.place or '')
     if p.mode == 'compare' then p.trial = true end
     assert(p.launcher:lower():match('%.ps1$') and Files.exists(p.launcher) == 'file',
-        'Select a local BIDPIPE PowerShell launcher.')
+        'Select a local Birdpipe PowerShell launcher.')
     assert(p.folder:match('^%a:[/\\]'), 'Choose an absolute Windows output folder.')
-    prefs.bidpipeFolder, prefs.bidpipeLauncher = p.folder, p.launcher
-    prefs.bidpipeBackend, prefs.bidpipeBatch = p.backend, p.batch
+    prefs.birdpipeFolder, prefs.birdpipeLauncher = p.folder, p.launcher
+    prefs.birdpipeBackend, prefs.birdpipeBatch = p.backend, p.batch
     return p
 end
 
@@ -139,7 +142,7 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
     local folder = compare and child(run, mode) or run
     local batch = child(folder, string.format('%06d', first))
     local input = child(batch, 'renders')
-    local command = bridge.command(child(_PLUGIN.path, 'RunBidpipe.ps1'), batch)
+    local command = bridge.command(child(_PLUGIN.path, 'RunBirdpipe.ps1'), batch)
     assert(Files.createAllDirectories(batch))
     local started = Date.currentTime()
     local job = {
@@ -166,7 +169,7 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
     bridge.write(child(batch, 'job.json'), job)
     if job.canceled then return 0 end
     scope:setCaption(mode .. (job.place and ' | ' .. job.place or '') .. ' | Identifying photos ' .. first .. ' to ' .. (first+#entries-1))
-    assert(Tasks.execute(command) == 0, 'BIDPIPE failed. See ' .. child(batch, 'runner.log'))
+    assert(Tasks.execute(command) == 0, 'Birdpipe failed. See ' .. child(batch, 'runner.log'))
     local notice = child(batch, 'place-warning.txt')
     if Files.exists(notice) then
         p.placeWarning = Files.readFile(notice)
@@ -185,7 +188,7 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
 end
 
 local function process(context, run, photos, p)
-    local scope = import 'LrProgressScope' { title = 'BIDPIPE bird identification' }
+    local scope = import 'LrProgressScope' { title = 'Birdpipe bird identification' }
     scope:attachToFunctionContext(context)
     scope:setCancelable(true)
     local modes = p.mode == 'compare' and {'embedded', 'lightroom'} or {p.mode}
@@ -216,8 +219,8 @@ local function process(context, run, photos, p)
     end
     local canceled = scope:isCanceled()
     scope:done()
-    local title = canceled and 'BIDPIPE canceled' or (processed == 0 and 'No images identified' or
-        (warning and 'BIDPIPE stopped' or 'BIDPIPE finished'))
+    local title = canceled and 'Birdpipe canceled' or (processed == 0 and 'No images identified' or
+        (warning and 'Birdpipe stopped' or 'Birdpipe finished'))
     Dialogs.message(title, processed .. ' of ' .. expected .. ' image inputs processed.\n' ..
         (p.placeWarning and p.placeWarning .. '\n' or '') ..
         (warning or 'See the run folder for reports and input errors.') .. '\n' .. run,
@@ -245,7 +248,7 @@ Tasks.startAsyncTask(function()
             process(context, run, photos, p)
         end)
     end)
-    if not ok then Dialogs.message('BIDPIPE', tostring(err), 'critical') end
+    if not ok then Dialogs.message('Birdpipe', tostring(err), 'critical') end
     if run then
         local index = child(run, 'index.html')
         import 'LrShell'.revealInShell(Files.exists(index) and index or run)

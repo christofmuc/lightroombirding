@@ -1,20 +1,20 @@
-# Trying BIDPIPE in Lightroom Classic on Windows
+# Trying Birdpipe in Lightroom Classic on Windows
 
 This branch adds a read-only command. The existing keyword lookup and eBird export commands remain separate. Identification never writes species, keywords, counts or flags. Images stay local. Only the optional place lookup uses external services.
 
 ## Set up
 
-1. Build the Rust BIDPIPE release with --extract-previews and set up its local model bundle, mask detector and ONNX Runtime. Verify that your PowerShell launcher can run a photo with the selected backend. The plugin package excludes these large dependencies.
+1. Build the Rust Birdpipe release with --extract-previews and set up its local model bundle, mask detector and ONNX Runtime. Verify that your PowerShell launcher can run a photo with the selected backend. The plugin package excludes these large dependencies.
 2. In Lightroom Classic, use File > Plug-in Manager. Remove the standard copy from the manager before adding the preview. Keep its files and catalog metadata. Both builds use the same toolkit ID so they can read the same Birding fields. Reverse this switch to return to the standard build.
-3. Add the extracted LightroomBirding.lrplugin folder or the source lightroomBirding.lrdevplugin folder. The command appears under File > Plug-in Extras > Identify selected birds with BIDPIPE.
+3. Add the extracted LightroomBirding.lrplugin folder or the source lightroomBirding.lrdevplugin folder. The command appears under File > Plug-in Extras > Identify selected birds with Birdpipe.
 4. Start with a few labeled NEFs. Choose your trusted local .ps1 launcher, a private output directory on a drive with free space, and the backend. A local launcher.txt alongside Info.lua can supply the initial launcher path as one UTF-8 line without a BOM. Later runs use the last launcher, directory, backend and batch size. Each dialog starts in NEF mode. Comparison always enables development data capture. In either single mode, choose Development trial to opt in.
-5. Check **Development trial** to compare predictions with existing scientific labels. After finishing, Explorer selects index.html. Open it for totals and batch reports. The index updates after each completed batch. Each link opens BIDPIPE's interactive region and burst review.
+5. Check **Development trial** to compare predictions with existing scientific labels. After finishing, Explorer selects index.html. Open it for totals and batch reports. The index updates after each completed batch. Each link opens Birdpipe's interactive region and burst review.
 
 The adapter uses Windows PowerShell with a process-local RemoteSigned policy. It passes the selected launcher's arguments as individual strings. A minimal launcher for a CPU installation looks like this, with paths adapted to your system.
 
 ~~~powershell
 $env:ORT_DYLIB_PATH = 'D:\bird\runtime\onnxruntime.dll'
-& 'D:\bird\bidpipe.exe' --models 'D:\bird\models' --bundle 'D:\bird\birds' --detector-dir 'D:\bird\assets' @args
+& 'D:\bird\birdpipe.exe' --models 'D:\bird\models' --bundle 'D:\bird\birds' --detector-dir 'D:\bird\assets' @args
 exit $LASTEXITCODE
 ~~~
 
@@ -24,9 +24,9 @@ For CUDA, also put the required DLL directories on the launcher's PATH. Leave --
 
 Enter one place for the whole selection, even if the photos have no GPS. This is a ranking hint and leaves GPS and the catalog untouched. It applies even to photos with coordinates. Leave the field blank for the original behavior. The field and online consent reset with each dialog.
 
-- Enter Austria, ÷sterreich or AT for the country. Neusiedler See and Lake Neusiedl use the same cross-border rectangle including Seewinkel (47.60ñ47.99 N, 16.55ñ17.06 E).
-- For a new name, enable online lookup once. Recognized countries use their ISO code. Other town names are sent to [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api). A country suffix like ìIllmitz, ATî can resolve ambiguity. A unique match uses a roughly 50 km square. Check the resolved place in the report.
-- The downloader requests monthly counts of georeferenced bird observations from [GBIF](https://techdocs.gbif.org/en/openapi/v1/occurrence) for all twelve months, using only the country or area. No image, individual GPS, catalog ID or capture date is sent. The plugin checks the Windows Local Application Data folder under BIDPIPE\Places, then the inherited %LOCALAPPDATA%\BIDPIPE\Places path, then the optional Places directory beside Place.ps1. A successful lookup records the path in place-source.txt and copies the data to place.json. To refresh a cached area, move its file out of all these locations before the next online lookup. To preload independently, run Place.ps1 -Place Austria -Online in PowerShell.
+- Enter Austria, √ñsterreich or AT for the country. Neusiedler See and Lake Neusiedl use the same cross-border rectangle including Seewinkel (47.60‚Äì47.99 N, 16.55‚Äì17.06 E).
+- For a new name, enable online lookup once. Recognized countries use their ISO code. Other town names are sent to [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api). A country suffix like ‚ÄúIllmitz, AT‚Äù can resolve ambiguity. A unique match uses a roughly 50 km square. Check the resolved place in the report.
+- The downloader requests monthly counts of georeferenced bird observations from [GBIF](https://techdocs.gbif.org/en/openapi/v1/occurrence) for all twelve months, using only the country or area. No image, individual GPS, catalog ID or capture date is sent. The plugin checks the Windows Local Application Data folder under Birdpipe\Places, then the inherited %LOCALAPPDATA%\Birdpipe\Places path, then the previous BIDPIPE cache paths and the optional Places directory beside Place.ps1. A successful lookup records the path in place-source.txt and copies the data to place.json. To refresh a cached area, move its file out of all these locations before the next online lookup. To preload independently, run Place.ps1 -Place Austria -Online in PowerShell.
 - Each photo uses its capture month. Missing month, ambiguous name, unavailable network or cache miss leaves the visual ranking available. Development CSV fields include place, location_status, visual_leader and changed_by_place. The interactive report keeps visual and weighted alternatives for each crop.
 - Observation counts reflect observer effort and coverage. They provide a bounded ranking adjustment and cannot establish sighting probability or exclude nonbirds. The optional non-bird check uses visual evidence independently of the place hint.
 
@@ -34,7 +34,7 @@ To replay the same weighting, add --occurrences .\000001\place.json to the repla
 
 ## Image source
 
-- **NEF embedded JPEG** is the default. BIDPIPE opens each original read-only, chooses the largest supported camera JPEG and skips Lightroom export. Lightroom crops, masks and development settings have no effect. Virtual copies of a NEF share its camera image. Offline originals, other formats and unsupported previews produce per-photo errors. No automatic fallback starts a Lightroom export.
+- **NEF embedded JPEG** is the default. Birdpipe opens each original read-only, chooses the largest supported camera JPEG and skips Lightroom export. Lightroom crops, masks and development settings have no effect. Virtual copies of a NEF share its camera image. Offline originals, other formats and unsupported previews produce per-photo errors. No automatic fallback starts a Lightroom export.
 - **Lightroom developed JPEG** uses Lightroom's full-size sRGB JPEG export at quality 94 and includes current edits. This is also the mode to use for other image formats.
 - **Compare both** saves labels and analyzes each batch twice, camera images first. Open the root index for links to both sets of reports. The root comparison.csv joins the two sides by Lightroom ID and records predictions, scores, whole-frame ranks, region counts and errors. Only complete pairs with scientific references contribute to the four match totals. Unlabeled and incomplete pairs are tracked separately. Each branch has its own inference run, timings and burst groups.
 
@@ -45,7 +45,7 @@ Cancel takes effect between engine calls. If Lightroom produces no new exports f
 Every successful input leaves a JPEG copy in the report. Keep each run folder together. It may contain sensitive EXIF, precise GPS, camera serials, catalog identifiers, file paths and species information. Use local storage outside any synced folders. Delete unwanted runs when finished.
 
 - Each numbered directory starts at a selection position. job.json records the request, UUIDs (catalog-local IDs as fallback), original or staging paths and render errors. For NEF batches see previews/extraction.json for dimensions, errors, orientation and extraction times in milliseconds. Development trials also include file and virtual copy names, Birding names and count, and leaf keywords under the configured bird hierarchy with their scientific synonyms.
-- Only rendered inputs, IDs, camera streams and GPS overrides go into the inference manifest. BIDPIPE reads camera times and subseconds from the NEF header or Lightroom JPEG EXIF. Catalog GPS overrides embedded GPS. The separate species references never enter the ranking calculation.
+- Only rendered inputs, IDs, camera streams and GPS overrides go into the inference manifest. Birdpipe reads camera times and subseconds from the NEF header or Lightroom JPEG EXIF. Catalog GPS overrides embedded GPS. The separate species references never enter the ranking calculation.
 - report/results.json retains per-region alternatives, evidence, timings and revisions. report/photos contains the rendered images. After success manifest.json points to those copies. Replay with the same launcher and a new report directory, for example below. Preserve job.json for matching references by ID. The original staging paths in job.json and results.json may no longer exist.
 - Development trials write evaluation.csv with one row per selected photo, plus batches.csv with render, engine and startup measurements and model identifiers. Engine wall time includes startup. The root index summarizes completed batches.
 - On failure look at runner.log and engine.log in the affected batch. Canceled or failed batches may keep partial exports in renders. Cancel during inference takes effect after the current engine call. Earlier reports remain available. A batch with no renders has no model report.
@@ -53,6 +53,12 @@ Every successful input leaves a JPEG copy in the report. Keep each run folder to
 ~~~powershell
 .\run-local.ps1 --backend cuda16 --detector mask --recovery-threshold 0.15 --manifest .\000001\manifest.json --report .\replay
 ~~~
+
+## Reviewing uncertain identifications
+
+Choose a numbered region to see the model inputs. Select **Padded crop** or **Soft mask** to compare their rankings. Open PNG shows the selected 224 by 224 input at its original resolution. The views folder is part of the report.
+
+If the crop and mask disagree on species but strongly support the same genus, the report can show a broader identification such as Gull (*Larus* sp.). The species remain alternatives. Development CSV rows with status species-unresolved are counted separately from species matches and misses. Such rows have no species score. The comparison excludes unresolved pairs from species accuracy totals.
 
 ## Non-bird review
 

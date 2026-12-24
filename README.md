@@ -1,6 +1,6 @@
 # Lightroom Birding
 
-> **Windows identification preview** · [Run BIDPIPE on selected photos and evaluate catalog trials](docs/BIDPIPE.md). The release download below contains the standard plugin.
+> **Windows identification preview** · [Run Birdpipe on selected photos and evaluate catalog trials](docs/Birdpipe.md). The release download below contains the standard plugin.
 
 Keep a record of the birds you photograph, directly in Adobe Lightroom Classic. Lightroom Birding adds species names, observation counts and birding notes to your photo catalog, and helps you prepare sightings for eBird.
 

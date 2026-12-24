@@ -124,6 +124,9 @@ function Measure-Photo($entry) {
     elseif ($r.non_bird.rejected) {
         $status = if ($labels.Count) { 'miss' } else { 'non-bird' }
     }
+    elseif ($r.suggestion.rank -eq 'genus') {
+        $status = 'species-unresolved'
+    }
     elseif ($labels.Count) {
         $status = if ($labels -contains $r.suggestion.scientific) { 'match' } else { 'miss' }
         $position = 0
@@ -142,13 +145,13 @@ function Measure-Photo($entry) {
         labels=($labels -join ', '); label_source=$(if ($labels.Count) { $source })
         status=$status; suggestion=$r.suggestion.scientific; score=$r.suggestion.score
         rejected=$r.non_bird.rejected; non_bird_candidate=$r.non_bird.scientific; non_bird_margin=$r.non_bird.margin
-        method=$r.suggestion_source; whole_top5_rank=$rank; any_region_match=$regionHit
+        method=$r.suggestion_source; identification_rank=$r.suggestion.rank; whole_top5_rank=$rank; any_region_match=$regionHit
         regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
         detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
         render_error=$entry.error; mode=$job.mode; extraction_ms=$extracted[$entry.id].extraction_ms
         place=$r.occurrence.place; location_status=$r.occurrence.status
         visual_leader=$(if ($r.suggestions) { $r.suggestions[0].scientific })
-        changed_by_place=$(if ($r.weighted -and !$r.non_bird.rejected) { $r.suggestions[0].id -ne $r.weighted[0].id })
+        changed_by_place=$(if ($r.weighted -and !$r.non_bird.rejected -and $r.suggestion.rank -ne 'genus') { $r.suggestions[0].id -ne $r.weighted[0].id })
         width=$r.width; height=$r.height
     }
 }
@@ -159,19 +162,23 @@ $details = foreach ($entry in $job.photos) {
     $result = $results[$entry.id]
     $label = if ($result.non_bird.rejected) {
         "$($result.report_image) | Likely non-bird ($($result.non_bird.common) $($result.non_bird.scientific))"
+    } elseif ($result.suggestion.rank -eq 'genus') {
+        "$($result.report_image) | $($result.suggestion.common) ($($result.suggestion.scientific)) | Species unresolved"
     } elseif ($result) { "$($result.report_image) | $($result.suggestion.scientific)" }
         else { $entry.error }
     '<li>' + [Net.WebUtility]::HtmlEncode("$filename | $label") + '</li>'
 }
 $line = "Batch $name | $($photos.Count) analyzed of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
-elseif ($embedded) { $line += ' | <strong>No usable NEFs. BIDPIPE did not run.</strong>' }
-else { $line += ' | <strong>Lightroom exported no photos. BIDPIPE did not run.</strong> See job.json for render errors.' }
+elseif ($embedded) { $line += ' | <strong>No usable NEFs. Birdpipe did not run.</strong>' }
+else { $line += ' | <strong>Lightroom exported no photos. Birdpipe did not run.</strong> See job.json for render errors.' }
 $rejected = @($results.Values | Where-Object { $_.non_bird.rejected }).Count
+$broad = @($results.Values | Where-Object { $_.suggestion.rank -eq 'genus' }).Count
+if ($broad) { $line += " | Species unresolved $broad" }
 if ($rejected) { $line += " | Likely non-birds $rejected" }
 if ($job.place -and $photos.Count) {
     $applied = @($report.results | Where-Object { !$_.non_bird.rejected -and $_.occurrence.status -eq 'available' }).Count
-    $changed = @($report.results | Where-Object { !$_.non_bird.rejected -and $_.weighted -and $_.suggestions[0].id -ne $_.weighted[0].id }).Count
+    $changed = @($report.results | Where-Object { !$_.non_bird.rejected -and $_.suggestion.rank -ne 'genus' -and $_.weighted -and $_.suggestions[0].id -ne $_.weighted[0].id }).Count
     $resolved = $report.results[0].occurrence.place
     if (!$resolved) { $resolved = $job.place }
     $line += ' | ' + [Net.WebUtility]::HtmlEncode($resolved) + " | Weighted $applied of $($photos.Count), changed $changed top choices"
@@ -191,7 +198,7 @@ if ($job.trial) {
         mode=$job.mode; extraction_ms=($extracted.Values | Measure-Object -Property extraction_ms -Sum).Sum
         batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
         render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
-        rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
+        unresolved=$broad; rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
         taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
         labeled=@($rows | Where-Object status -in 'match','miss').Count
@@ -224,9 +231,9 @@ Engine including startup $([math]::Round((Total engine_seconds),1)) s</p>
 "@
 }
 $html = @"
-<!doctype html><meta charset=utf-8><title>BIDPIPE</title>
+<!doctype html><meta charset=utf-8><title>Birdpipe</title>
 <style>body{font:18px system-ui;margin:4em;color:#173b39}a{color:#006657}</style>
-<h1>BIDPIPE | $($job.mode) review</h1>
+<h1>Birdpipe | $($job.mode) review</h1>
 $summary
 <h2>Completed batches</h2>
 $([IO.File]::ReadAllText($links, $utf8))

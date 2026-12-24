@@ -46,7 +46,7 @@ class MenuTest(unittest.TestCase):
                     end,
                 }
             end
-            local prefs = {speciesParentKeyword='Birds', bidpipeLauncher='D:/run.ps1', bidpipeBatch=2}
+            local prefs = {speciesParentKeyword='Birds', birdpipeLauncher='D:/run.ps1', birdpipeBatch=2}
             local props = {}
             local view = setmetatable({}, {__index=function() return noop end})
             local scope = {setCancelable=noop, setCaption=noop, attachToFunctionContext=noop,
@@ -211,6 +211,7 @@ class AdapterTest(unittest.TestCase):
                 New-Item -ItemType Directory -Path "$out\photos" | Out-Null
                 $results = @(foreach ($p in $m.photos) {
                     $s = @{scientific='Anas platyrhynchos';score=0.25}
+                    if ($p.id -eq 'g') { $s = @{rank='genus';scientific='Larus sp.';common='Gull'} }
                     New-Item -ItemType File -Path "$out\photos\$($p.id).jpg" | Out-Null
                     @{photo_id=$p.id;report_image="photos/$($p.id).jpg";suggestion=$s;
                       suggestions=@(@{scientific='Other'},$s);regions=@()}
@@ -221,7 +222,8 @@ class AdapterTest(unittest.TestCase):
             for n, photos in enumerate([
                 [dict(id='a', file='a.jpg', reference=dict(synonyms='Anas platyrhynchos')),
                  dict(id='b', file='b.jpg'), dict(id='c', error='missing')],
-                [dict(id='d', file='d.jpg', reference=dict(scientific='Other, Another'))],
+                [dict(id='d', file='d.jpg', reference=dict(scientific='Other, Another')),
+                 dict(id='g', file='g.jpg', reference=dict(scientific='Larus cachinnans'))],
                 [dict(id='e', error='offline')],
             ]):
                 batch = root / f'{n:06}'
@@ -229,14 +231,16 @@ class AdapterTest(unittest.TestCase):
                 job = dict(trial=True, backend='cpu', launcher=str(launcher), photos=photos)
                 (batch/'job.json').write_text(json.dumps(job), encoding='utf8')
                 subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
-                                'RemoteSigned', '-File', PLUGIN/'RunBidpipe.ps1', '-Batch', batch], check=True)
+                                'RemoteSigned', '-File', PLUGIN/'RunBirdpipe.ps1', '-Batch', batch], check=True)
                 if n != 2:
                     manifest = json.loads((batch/'manifest.json').read_text())
                     self.assertTrue((batch/manifest['photos'][0]['file']).is_file())
-            self.assertIn('BIDPIPE did not run', (root/'index.html').read_text())
+            self.assertIn('Birdpipe did not run', (root/'index.html').read_text())
             with (root/'evaluation.csv').open(encoding='utf-8-sig') as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual([r['status'] for r in rows],
-                             ['match','unlabeled','render-error','miss','render-error'])
+                             ['match','unlabeled','render-error','miss','species-unresolved','render-error'])
+            self.assertEqual(rows[4]['identification_rank'], 'genus')
+            self.assertEqual(rows[4]['score'], '')
             self.assertEqual(rows[0]['whole_top5_rank'], '2')
             self.assertEqual(rows[0]['score'], '0.25')

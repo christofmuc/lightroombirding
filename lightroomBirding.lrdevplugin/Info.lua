@@ -11,7 +11,7 @@ return {
     LrAlsoUseBuiltInTranslations = true,
     LrExportMenuItems = {
         {
-            title = "Identify selected birds with BIDPIPE...",
+            title = "Identify selected birds with Birdpipe...",
             file = "Identify.lua",
         },
         {

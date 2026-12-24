@@ -42,6 +42,8 @@ if ($term -in 'austria','at',([string][char]246 + 'sterreich')) {
 # Windows known folder, then the inherited cache and local offline files.
 $roots = if ($Cache) { $Cache } else {
     $local = [Environment]::GetFolderPath('LocalApplicationData')
+    if ($local) { Join-Path $local 'Birdpipe\Places' }
+    if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Birdpipe\Places' }
     if ($local) { Join-Path $local 'BIDPIPE\Places' }
     if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'BIDPIPE\Places' }
     Join-Path $PSScriptRoot 'Places'
@@ -56,7 +58,7 @@ $file = Join-Path $Cache "$id.json"
 if (!$Online) { throw "No local $id.json in $($roots -join ', '). Enable online lookup to populate the cache." }
 
 function Get-Json([string]$Url) {
-    $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 35 -UserAgent 'LightroomBirding-BIDPIPE/1.0 (local bird identification)'
+    $response = Invoke-WebRequest -UseBasicParsing -Uri $Url -TimeoutSec 35 -UserAgent 'LightroomBirding-Birdpipe/1.0 (local bird identification)'
     $utf8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json
 }
 if (!$country -and !$box) {
