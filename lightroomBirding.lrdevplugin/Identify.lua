@@ -71,7 +71,7 @@ local function process(context, run, photos, p)
     local scope = import 'LrProgressScope' { title = 'BIDPIPE bird identification' }
     scope:attachToFunctionContext(context)
     scope:setCancelable(true)
-    local failed = 0
+    local failed, firstError = 0, nil
     for first = 1, #photos, p.batch do
         if scope:isCanceled() then break end
         local batch = child(run, string.format('%06d', first))
@@ -107,6 +107,8 @@ local function process(context, run, photos, p)
                     LR_metadata_exportLocation = true,
                 },
             }
+            -- A menu command owns the export session. Lightroom has not started it for us.
+            session:doExportOnCurrentTask()
             for _, rendition in session:renditions {progressScope=scope, stopIfCanceled=true} do
                 local photo = rendition.photo
                 local entry = assert(byId[bridge.id(photo)])
@@ -124,6 +126,7 @@ local function process(context, run, photos, p)
             end
             if not entry.file then
                 entry.error = entry.error or 'No rendition'
+                firstError = firstError or entry.error
                 failed = failed + 1
             end
         end
@@ -145,6 +148,12 @@ local function process(context, run, photos, p)
     end
     local canceled = scope:isCanceled()
     scope:done()
+    if not canceled and failed == #photos then
+        Dialogs.message('Lightroom export failed',
+            'No photos rendered. BIDPIPE did not run. First error: ' .. firstError ..
+            '\nCheck that Lightroom can export the selected originals as JPEGs. Details in ' .. run, 'warning')
+        return
+    end
     Dialogs.message(canceled and 'BIDPIPE canceled' or 'BIDPIPE finished',
         failed .. ' skipped or failed renders. Completed reports are in ' .. run)
 end

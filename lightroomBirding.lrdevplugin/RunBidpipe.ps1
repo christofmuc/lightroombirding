@@ -89,6 +89,7 @@ function Measure-Photo($entry) {
 
 $line = "Batch $name | $($photos.Count) rendered of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
+else { $line += ' | <strong>Lightroom exported no photos. BIDPIPE did not run.</strong> See job.json for render errors.' }
 if ($job.trial) {
     $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
     $rows | Export-Csv -LiteralPath "$root\evaluation.csv" -Append -NoTypeInformation -Encoding UTF8
@@ -102,7 +103,7 @@ if ($job.trial) {
         whole_top5=@($rows | Where-Object whole_top5_rank).Count
     }
     $stats | Export-Csv -LiteralPath "$root\batches.csv" -Append -NoTypeInformation -Encoding UTF8
-    $line += " | Suggested species matched $($stats.matched) of $($stats.labeled) labeled photos"
+    if ($stats.labeled) { $line += " | Suggested species matched $($stats.matched) of $($stats.labeled) labeled photos" }
 }
 $links = "$root\reports.html"
 [IO.File]::AppendAllText($links, "<p>$line</p>", $utf8)
@@ -112,10 +113,13 @@ if ($job.trial) {
     function Total($field) { ($batches | Measure-Object -Property $field -Sum).Sum }
     $labeled = Total labeled
     $rendered = Total rendered
+    $accuracy = if ($labeled) {
+        "Suggested species matched <strong>$(Total matched) / $labeled</strong>. Whole-image top five matched <strong>$(Total whole_top5) / $labeled</strong>."
+    } elseif ($rendered) { 'No scientific labels available for comparison.' }
+    else { 'No photos rendered. No predictions to evaluate.' }
     $summary = @"
 <p>$(Total selected) processed &middot; $rendered rendered &middot; $labeled with scientific labels</p>
-<p>Suggested species matched <strong>$(Total matched) / $labeled</strong>.
-Whole-image top five matched <strong>$(Total whole_top5) / $labeled</strong>.</p>
+<p>$accuracy</p>
 <p>Rendering and metadata $([math]::Round((Total render_seconds),1)) s &middot;
 Engine including startup $([math]::Round((Total engine_seconds),1)) s</p>
 <p><a href="evaluation.csv">Per photo</a> &nbsp; <a href="batches.csv">Per batch</a></p>

@@ -70,7 +70,10 @@ class MenuTest(unittest.TestCase):
                 LrExportSession=function(options)
                     local photos=options.photosToExport
                     assert(not options.exportSettings.LR_reimportExportedPhoto)
-                    return {renditions=function()
+                    local started = false
+                    return {doExportOnCurrentTask=function() assert(not started); started=true end,
+                        renditions=function()
+                        assert(started, 'Export must start before collecting renditions')
                         local i=#photos+1
                         return function()
                             i=i-1
@@ -153,6 +156,7 @@ class AdapterTest(unittest.TestCase):
                 if n != 2:
                     manifest = json.loads((batch/'manifest.json').read_text())
                     self.assertTrue((batch/manifest['photos'][0]['file']).is_file())
+            self.assertIn('BIDPIPE did not run', (root/'index.html').read_text())
             with (root/'evaluation.csv').open(encoding='utf-8-sig') as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual([r['status'] for r in rows],
