@@ -1,0 +1,132 @@
+# Windows PowerShell 5.1. Input paths and catalog data arrive as JSON, never shell commands.
+param([Parameter(Mandatory=$true)][string]$Batch)
+$ErrorActionPreference = 'Stop'
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+$utf8 = New-Object Text.UTF8Encoding($false)
+$root = Split-Path -Parent $Batch
+$name = Split-Path -Leaf $Batch
+if ($name -notmatch '^\d+$') { throw 'Expected a numbered batch directory.' }
+$job = Get-Content -Raw -Encoding UTF8 -LiteralPath "$Batch\job.json" | ConvertFrom-Json
+if ($job.canceled) { throw 'Canceled job.' }
+if ($job.backend -notin 'cpu','cuda','cuda16') { throw 'Invalid backend.' }
+$launcher = Get-Item -LiteralPath $job.launcher
+if ($launcher.Extension -ne '.ps1') { throw 'Expected a PowerShell launcher.' }
+
+function Write-Manifest($photos) {
+    $json = ConvertTo-Json -Depth 6 -InputObject @{version=1; photos=$photos}
+    [IO.File]::WriteAllText("$Batch\manifest.json", $json, $utf8)
+}
+
+$photos = @(foreach ($entry in $job.photos) {
+    if (!$entry.file) { continue }
+    $item = @{id=$entry.id; file=$entry.file; metadata=$entry.metadata}
+    if ($entry.stream) { $item.stream = $entry.stream }
+    $item
+})
+$results = @{}
+$timer = [Diagnostics.Stopwatch]::StartNew()
+if ($photos.Count) {
+    Write-Manifest $photos
+    $engineArgs = @('--backend', $job.backend, '--detector', 'mask', '--recovery-threshold', '0.15',
+        '--manifest', "$Batch\manifest.json", '--report', "$Batch\report")
+    # Windows PowerShell treats native stderr as non-terminating errors during redirection.
+    $ErrorActionPreference = 'Continue'
+    & $launcher.FullName @engineArgs 1>$null 2> "$Batch\engine.log"
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    $timer.Stop()
+    if ($code -ne 0) { throw "Engine exit $code. See engine.log." }
+    $report = Get-Content -Raw -Encoding UTF8 -LiteralPath "$Batch\report\results.json" | ConvertFrom-Json
+    if ($report.version -ne 1 -or $report.results.Count -ne $photos.Count) { throw 'Unexpected report.' }
+    foreach ($result in $report.results) { $results.Add($result.photo_id, $result) }
+    foreach ($photo in $photos) {
+        $copy = $results[$photo.id].report_image
+        if (!$copy -or !(Test-Path -LiteralPath "$Batch\report\$copy" -PathType Leaf)) {
+            throw "Missing report copy for $($photo.id)"
+        }
+        $photo.file = "report/$copy"
+    }
+    # Keep a portable, replayable manifest after Lightroom removes the staging JPEGs.
+    Write-Manifest $photos
+}
+
+function Measure-Photo($entry) {
+    $r = $results[$entry.id]
+    $ref = $entry.reference
+    $labels = @($ref.scientific -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $source = 'Birding'
+    if (!$labels.Count) {
+        $labels = @($ref.synonyms -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $source = 'keyword'
+    }
+    $status = 'unlabeled'
+    $rank = $null
+    $regionHit = $null
+    if (!$r) { $status = 'render-error' }
+    elseif ($labels.Count) {
+        $status = if ($labels -contains $r.suggestion.scientific) { 'match' } else { 'miss' }
+        $position = 0
+        foreach ($candidate in ($r.suggestions | Select-Object -First 5)) {
+            $position++
+            if ($labels -contains $candidate.scientific) { $rank = $position; break }
+        }
+
+        $regionHit = $false
+        foreach ($region in $r.regions) {
+            if ($labels -contains $region.suggestion.scientific) { $regionHit = $true }
+        }
+    }
+    [pscustomobject]@{
+        batch=$name; photo_id=$entry.id; source_file=$ref.source; copy=$ref.copy
+        labels=($labels -join ', '); label_source=$(if ($labels.Count) { $source })
+        status=$status; suggestion=$r.suggestion.scientific; score=$r.suggestion.score
+        method=$r.suggestion_source; whole_top5_rank=$rank; any_region_match=$regionHit
+        regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
+        detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
+        render_error=$entry.error
+    }
+}
+
+$line = "Batch $name | $($photos.Count) rendered of $($job.photos.Count)"
+if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
+if ($job.trial) {
+    $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
+    $rows | Export-Csv -LiteralPath "$root\evaluation.csv" -Append -NoTypeInformation -Encoding UTF8
+    $stats = [pscustomobject]@{
+        batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
+        render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
+        startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
+        taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
+        labeled=@($rows | Where-Object status -in 'match','miss').Count
+        matched=@($rows | Where-Object status -eq 'match').Count
+        whole_top5=@($rows | Where-Object whole_top5_rank).Count
+    }
+    $stats | Export-Csv -LiteralPath "$root\batches.csv" -Append -NoTypeInformation -Encoding UTF8
+    $line += " | Suggested species matched $($stats.matched) of $($stats.labeled) labeled photos"
+}
+$links = "$root\reports.html"
+[IO.File]::AppendAllText($links, "<p>$line</p>", $utf8)
+$summary = ''
+if ($job.trial) {
+    $batches = Import-Csv -Encoding UTF8 -LiteralPath "$root\batches.csv"
+    function Total($field) { ($batches | Measure-Object -Property $field -Sum).Sum }
+    $labeled = Total labeled
+    $rendered = Total rendered
+    $summary = @"
+<p>$(Total selected) processed &middot; $rendered rendered &middot; $labeled with scientific labels</p>
+<p>Suggested species matched <strong>$(Total matched) / $labeled</strong>.
+Whole-image top five matched <strong>$(Total whole_top5) / $labeled</strong>.</p>
+<p>Rendering and metadata $([math]::Round((Total render_seconds),1)) s &middot;
+Engine including startup $([math]::Round((Total engine_seconds),1)) s</p>
+<p><a href="evaluation.csv">Per photo</a> &nbsp; <a href="batches.csv">Per batch</a></p>
+"@
+}
+$html = @"
+<!doctype html><meta charset=utf-8><title>BIDPIPE</title>
+<style>body{font:18px system-ui;margin:4em;color:#173b39}a{color:#006657}</style>
+<h1>BIDPIPE | Lightroom review</h1>
+$summary
+<h2>Completed batches</h2>
+$([IO.File]::ReadAllText($links, $utf8))
+"@
+[IO.File]::WriteAllText("$root\index.html", $html, $utf8)

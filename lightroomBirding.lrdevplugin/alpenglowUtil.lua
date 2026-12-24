@@ -100,3 +100,15 @@ function util.concat(values, separator)
     end
     return table.concat(result, separator)
 end
+
+function util.scientificNameFromSynonyms(synonyms)
+    for _, synonym in ipairs(synonyms) do
+        local name = util.trim(synonym)
+        -- Scientific names have a capitalized genus and a lowercase epithet.
+        -- Accept optional subspecies names as well.
+        if name:match('^%u%l+%s+%l+$') or name:match('^%u%l+%s+%l+%s+%l+$') then
+            return (name:gsub('%s+', ' '))
+        end
+    end
+    return ''
+end

@@ -1,0 +1,161 @@
+"""Run the Lightroom menu in Lua 5.1 and exercise the Windows adapter offline."""
+import csv
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from lupa.lua51 import LuaRuntime
+
+PLUGIN = Path(__file__).resolve().parents[1] / 'lightroomBirding.lrdevplugin'
+
+
+class MenuTest(unittest.TestCase):
+    def run_menu(self, trial=False, cancel=False, empty=False):
+        lua = LuaRuntime()
+        lua.globals().trial, lua.globals().cancel, lua.globals().empty = trial, cancel, empty
+        lua.globals().plugin = PLUGIN.as_posix()
+        lua.execute(r"""
+            package.path = plugin .. '/?.lua;' .. package.path
+            _PLUGIN = {path=plugin}
+            local noop = function() end
+            local parent = {getName=function() return 'Birds' end}
+            local word = {
+                getParent=function() return parent end, getChildren=function() return {} end,
+                getName=function() return 'Zwergtaucher' end,
+                getSynonyms=function() return {'Least Concern','Tachybaptus ruficollis'} end,
+            }
+            local function photo(id)
+                return {
+                    getRawMetadata=function(_, key)
+                        if key=='keywords' then assert(trial); return {word} end
+                        if key=='uuid' then return id end
+                        if key=='gps' then return {latitude=51.2,longitude=11} end
+                    end,
+                    getFormattedMetadata=function(_, key)
+                        if key=='fileName' then return 'Möwe "1".NEF' end
+                    end,
+                    getPropertyForPlugin=function(_, _, key)
+                        assert(trial)
+                        if key=='speciesCount' then return '3' end
+                    end,
+                }
+            end
+            local prefs = {speciesParentKeyword='Birds', bidpipeLauncher='D:/run.ps1', bidpipeBatch=2}
+            local props = {}
+            local view = setmetatable({}, {__index=function() return noop end})
+            local scope = {setCancelable=noop, setCaption=noop, attachToFunctionContext=noop,
+                isCanceled=function() return cancel and rendered end, done=noop, setPortionComplete=noop}
+            local modules = {
+                LrApplication={activeCatalog=function() return {
+                    getTargetPhoto=function() return not empty end,
+                    getTargetPhotos=function() assert(not empty); return {photo('a'),photo('b'),photo('c')} end,
+                } end},
+                LrFunctionContext={callWithContext=function(_, f) f({}) end},
+                LrDialogs={message=function(_, msg, kind) assert(kind~='critical',msg) end,
+                    presentModalDialog=function() assert(props.trial==false); props.trial=trial; return 'ok' end},
+                LrFileUtils={createAllDirectories=function() return true,true end,
+                    exists=function() return 'file' end, chooseUniqueFileName=function(p) return p end},
+                LrPathUtils={child=function(a,b) return a..'/'..b end, parent=noop,
+                    getStandardFilePath=function() return 'D:/work space' end},
+                LrDate={currentTime=function() return 1 end, timeToUserFormat=function() return 'today' end},
+                LrPrefs={prefsForPlugin=function() return prefs end},
+                LrView={osFactory=function() return view end,bind=noop},
+                LrBinding={makePropertyTable=function() return props end},
+                LrShell={revealInShell=noop}, LrProgressScope=function() return scope end,
+                LrTasks={pcall=pcall,startAsyncTask=function(f) f() end,
+                    execute=function(cmd) assert(cmd:find('work space')); calls=calls+1; return 0 end},
+                LrExportSession=function(options)
+                    local photos=options.photosToExport
+                    assert(not options.exportSettings.LR_reimportExportedPhoto)
+                    return {renditions=function()
+                        local i=#photos+1
+                        return function()
+                            i=i-1
+                            if i>0 then
+                                return i,{photo=photos[i], waitForRender=function()
+                                    rendered=true
+                                    local id=photos[i]:getRawMetadata('uuid')
+                                    if id=='b' then return false,'offline' end
+                                    return true,'D:\\'..id..'.jpg'
+                                end}
+                            end
+                        end
+                    end}
+                end,
+            }
+            function import(name) return assert(modules[name],name) end
+            calls=0
+            jobs={}
+            io.open=function()
+                return {write=function(_,data) table.insert(jobs,data); return true end,close=function() return true end}
+            end
+        """)
+        lua.execute((PLUGIN/'Identify.lua').read_text(encoding='utf8'))
+        return lua.globals().calls, [json.loads(v) for v in lua.globals().jobs.values()]
+
+    def test_selected_batches(self):
+        calls, jobs = self.run_menu(trial=True)
+        self.assertEqual(calls, 2)
+        a, b = jobs[0]['photos']
+        self.assertEqual(a['file'], 'D:\\a.jpg')
+        self.assertEqual(a['reference']['source'], 'Möwe "1".NEF')
+        self.assertEqual(a['reference']['synonyms'], 'Tachybaptus ruficollis')
+        self.assertEqual(b['error'], 'offline')
+        self.assertEqual(jobs[1]['photos'][0]['id'], 'c')
+
+    def test_no_reference_by_default(self):
+        _, jobs = self.run_menu()
+        self.assertNotIn('reference', jobs[0]['photos'][0])
+
+    def test_empty_and_canceled(self):
+        self.assertEqual(self.run_menu(empty=True), (0, []))
+        calls, jobs = self.run_menu(cancel=True)
+        self.assertEqual(calls, 0)
+        self.assertTrue(jobs[0]['canceled'])
+
+
+@unittest.skipUnless(shutil.which('powershell.exe'), 'Windows adapter')
+class AdapterTest(unittest.TestCase):
+    def test_replay_and_evaluation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'trial with spaces'
+            root.mkdir()
+            launcher = root / 'fake.ps1'
+            launcher.write_text(r"""
+                $m = Get-Content -Raw -LiteralPath $args[7] | ConvertFrom-Json
+                $out = $args[9]
+                if ($m.photos[0].reference) { exit 3 }
+                New-Item -ItemType Directory -Path "$out\photos" | Out-Null
+                $results = @(foreach ($p in $m.photos) {
+                    $s = @{scientific='Anas platyrhynchos';score=0.25}
+                    New-Item -ItemType File -Path "$out\photos\$($p.id).jpg" | Out-Null
+                    @{photo_id=$p.id;report_image="photos/$($p.id).jpg";suggestion=$s;
+                      suggestions=@(@{scientific='Other'},$s);regions=@()}
+                })
+                @{version=1;results=$results} | ConvertTo-Json -Depth 6 | Set-Content "$out\results.json"
+                exit 0
+            """, encoding='ascii')
+            for n, photos in enumerate([
+                [dict(id='a', file='a.jpg', reference=dict(synonyms='Anas platyrhynchos')),
+                 dict(id='b', file='b.jpg'), dict(id='c', error='missing')],
+                [dict(id='d', file='d.jpg', reference=dict(scientific='Other, Another'))],
+                [dict(id='e', error='offline')],
+            ]):
+                batch = root / f'{n:06}'
+                batch.mkdir()
+                job = dict(trial=True, backend='cpu', launcher=str(launcher), photos=photos)
+                (batch/'job.json').write_text(json.dumps(job), encoding='utf8')
+                subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy',
+                                'RemoteSigned', '-File', PLUGIN/'RunBidpipe.ps1', '-Batch', batch], check=True)
+                if n != 2:
+                    manifest = json.loads((batch/'manifest.json').read_text())
+                    self.assertTrue((batch/manifest['photos'][0]['file']).is_file())
+            with (root/'evaluation.csv').open(encoding='utf-8-sig') as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([r['status'] for r in rows],
+                             ['match','unlabeled','render-error','miss','render-error'])
+            self.assertEqual(rows[0]['whole_top5_rank'], '2')
+            self.assertEqual(rows[0]['score'], '0.25')
