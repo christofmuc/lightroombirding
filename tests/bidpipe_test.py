@@ -13,9 +13,10 @@ PLUGIN = Path(__file__).resolve().parents[1] / 'lightroomBirding.lrdevplugin'
 
 
 class MenuTest(unittest.TestCase):
-    def run_menu(self, trial=False, cancel=False, empty=False):
+    def run_menu(self, trial=False, cancel=False, empty=False, mode="lightroom"):
         lua = LuaRuntime()
         lua.globals().trial, lua.globals().cancel, lua.globals().empty = trial, cancel, empty
+        lua.globals().mode = mode
         lua.globals().plugin = PLUGIN.as_posix()
         lua.execute(r"""
             package.path = plugin .. '/?.lua;' .. package.path
@@ -32,6 +33,7 @@ class MenuTest(unittest.TestCase):
                     getRawMetadata=function(_, key)
                         if key=='keywords' then assert(trial); return {word} end
                         if key=='uuid' then return id end
+                        if key=='path' then return 'D:/'..id..'.NEF' end
                         if key=='gps' then return {latitude=51.2,longitude=11} end
                     end,
                     getFormattedMetadata=function(_, key)
@@ -55,9 +57,9 @@ class MenuTest(unittest.TestCase):
                 } end},
                 LrFunctionContext={callWithContext=function(_, f) f({}) end},
                 LrDialogs={message=function(_, msg, kind) assert(kind~='critical',msg) end,
-                    presentModalDialog=function() assert(props.trial==false); props.trial=trial; return 'ok' end},
+                    presentModalDialog=function() assert(props.trial==false and props.mode=='embedded'); props.trial=trial; props.mode=mode; if mode=='compare' then trial=true end; return 'ok' end},
                 LrFileUtils={createAllDirectories=function() return true,true end,
-                    exists=function() return 'file' end, chooseUniqueFileName=function(p) return p end},
+                    readFile=function() return '1' end, exists=function() return 'file' end, chooseUniqueFileName=function(p) return p end},
                 LrPathUtils={child=function(a,b) return a..'/'..b end, parent=noop,
                     getStandardFilePath=function() return 'D:/work space' end},
                 LrDate={currentTime=function() return 1 end, timeToUserFormat=function() return 'today' end},
@@ -68,6 +70,7 @@ class MenuTest(unittest.TestCase):
                 LrTasks={pcall=pcall,startAsyncTask=function(f) f() end,
                     execute=function(cmd) assert(cmd:find('work space')); calls=calls+1; return 0 end},
                 LrExportSession=function(options)
+                    assert(mode~='embedded')
                     local photos=options.photosToExport
                     assert(not options.exportSettings.LR_reimportExportedPhoto)
                     local started = false
@@ -92,12 +95,28 @@ class MenuTest(unittest.TestCase):
             function import(name) return assert(modules[name],name) end
             calls=0
             jobs={}
-            io.open=function()
-                return {write=function(_,data) table.insert(jobs,data); return true end,close=function() return true end}
+            io.open=function(path)
+                return {write=function(_,data) if path:match('job%.json$') then table.insert(jobs,data) end; return true end,close=function() return true end}
             end
         """)
         lua.execute((PLUGIN/'Identify.lua').read_text(encoding='utf8'))
         return lua.globals().calls, [json.loads(v) for v in lua.globals().jobs.values()]
+
+    def test_embedded_without_export(self):
+        calls, jobs = self.run_menu(mode='embedded')
+        self.assertEqual(calls, 2)
+        self.assertEqual(jobs[0]['photos'][0]['original'], 'D:/a.NEF')
+        self.assertNotIn('file', jobs[0]['photos'][0])
+
+    def test_paired_trial(self):
+        calls, jobs = self.run_menu(mode='compare')
+        self.assertEqual(calls, 4)
+        self.assertEqual([j['mode'] for j in jobs], ['embedded','lightroom']*2)
+        self.assertTrue(all(j['trial'] and j['compare'] for j in jobs))
+        self.assertEqual(jobs[0]['photos'][0]['id'], jobs[1]['photos'][0]['id'])
+        self.assertIn('reference', jobs[0]['photos'][0])
+        self.assertNotIn('file', jobs[0]['photos'][0])
+        self.assertIn('file', jobs[1]['photos'][0])
 
     def test_selected_batches(self):
         calls, jobs = self.run_menu(trial=True)
@@ -122,6 +141,28 @@ class MenuTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('powershell.exe'), 'Windows adapter')
 class AdapterTest(unittest.TestCase):
+    def test_comparison_joins_by_id(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fields = ['photo_id','labels','status','render_error','suggestion']
+            for side, values in [('embedded', [('a','A','match','','A'),('b','B','miss','','A'),
+                                                ('c','','preview-error','missing','')]),
+                                 ('lightroom', [('b','B','match','','B'), ('a','A','miss','','B'),
+                                               ('c','','unlabeled','','A')])]:
+                batch = root/side/'000001'
+                batch.mkdir(parents=True)
+                with (batch/'rows.csv').open('w', newline='') as f:
+                    writer = csv.writer(f)
+                    writer.writerow(fields)
+                    writer.writerows(values)
+                subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-ExecutionPolicy',
+                                'RemoteSigned','-File',PLUGIN/'Compare.ps1','-Run',root,
+                                '-Name','000001','-Mode',side], check=True)
+            with (root/'comparison.csv').open(encoding='utf-8-sig') as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([r['outcome'] for r in rows], ['embedded','lightroom','incomplete'])
+            self.assertIn('2 complete pairs', (root/'index.html').read_text())
+
     def test_replay_and_evaluation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / 'trial with spaces'

@@ -20,6 +20,7 @@ local function options(context, count)
     p.folder = prefs.bidpipeFolder or child(Paths.getStandardFilePath('documents'), 'BIDPIPE')
     p.backend = prefs.bidpipeBackend or 'cuda16'
     p.batch = prefs.bidpipeBatch or 50
+    p.mode = 'embedded'
     p.trial = false
     local function pathRow(label, key, folder)
         return f:row {
@@ -39,6 +40,14 @@ local function options(context, count)
         actionVerb = 'Run BIDPIPE',
         contents = f:column {
             bind_to_object = p, spacing = f:control_spacing(),
+            f:row {
+                f:static_text { title = 'Image source', width = 90 },
+                f:popup_menu { value = View.bind 'mode', items = {
+                    {title='NEF embedded JPEG (camera image, no Lightroom edits)', value='embedded'},
+                    {title='Lightroom developed JPEG (includes edits)', value='lightroom'},
+                    {title='Compare both (always saves development trial data)', value='compare'},
+                }},
+            },
             pathRow('Launcher (.ps1)', 'launcher', false),
             pathRow('Save runs in', 'folder', true),
             f:row {
@@ -54,11 +63,12 @@ local function options(context, count)
             },
             f:checkbox { title = 'Development trial | Save catalog labels, keywords and evaluation data',
                 value = View.bind 'trial' },
-            f:static_text { title = 'Both modes retain full-size JPEGs, GPS if available and local reports. No catalog changes.' },
+            f:static_text { title = 'Runs retain JPEGs, GPS if available and local reports. No catalog changes.' },
             f:static_text { title = 'Choose a trusted launcher and a private folder with enough space. Cancel takes effect between engine runs.' },
         },
     }
     if answer ~= 'ok' then return end
+    if p.mode == 'compare' then p.trial = true end
     assert(p.launcher:lower():match('%.ps1$') and Files.exists(p.launcher) == 'file',
         'Select a local BIDPIPE PowerShell launcher.')
     assert(p.folder:match('^%a:[/\\]'), 'Choose an absolute Windows output folder.')
@@ -67,19 +77,106 @@ local function options(context, count)
     return p
 end
 
+local function render(selected, byId, input, scope)
+    assert(Files.createAllDirectories(input))
+    local session = Export {
+        photosToExport = selected,
+        exportSettings = {
+            LR_export_destinationType = 'specificFolder',
+            LR_export_destinationPathPrefix = input,
+            LR_export_useSubfolder = false, LR_collisionHandling = 'rename',
+            LR_renamingTokensOn = false, LR_reimportExportedPhoto = false,
+            LR_format = 'JPEG', LR_jpeg_quality = 0.94, LR_export_colorSpace = 'sRGB',
+            LR_size_doConstrain = false, LR_useWatermark = false,
+        },
+    }
+    -- Keep cancellation responsive even when Lightroom blocks inside its exporter.
+    local done, success, reason
+    Tasks.startAsyncTask(function()
+        success, reason = Tasks.pcall(function() session:doExportOnCurrentTask() end)
+        done = true
+    end)
+    local lastChange, count = Date.currentTime(), 0
+    while not done do
+        if scope:isCanceled() then return end
+        Tasks.sleep(1)
+        local n = 0
+        for _ in Files.files(input) do n = n + 1 end
+        if n ~= count then lastChange, count = Date.currentTime(), n end
+        scope:setCaption('Lightroom export | ' .. count .. ' of ' .. #selected .. ' files')
+        if Date.currentTime() - lastChange > 120 then
+            return 'No Lightroom export progress for two minutes. Check for dialogs or offline files.'
+        end
+    end
+    if not success then return tostring(reason) end
+    local seen = {}
+    for _, rendition in session:renditions {progressScope=scope, stopIfCanceled=true} do
+        local entry = assert(byId[bridge.id(rendition.photo)])
+        local ok, path = rendition:waitForRender()
+        if ok then
+            assert(not seen[path:lower()], 'Duplicate Lightroom export path.')
+            seen[path:lower()] = true
+            entry.file = path
+        else
+            entry.error = tostring(path)
+        end
+        if scope:isCanceled() then return end
+    end
+end
+
+local function runBatch(run, p, mode, first, entries, selected, byId, scope)
+    local compare = p.mode == 'compare'
+    local folder = compare and child(run, mode) or run
+    local batch = child(folder, string.format('%06d', first))
+    local input = child(batch, 'renders')
+    local command = bridge.command(child(_PLUGIN.path, 'RunBidpipe.ps1'), batch)
+    assert(Files.createAllDirectories(batch))
+    local started = Date.currentTime()
+    local job = {
+        launcher = p.launcher, backend = p.backend, trial = p.trial, photos = entries,
+        mode = mode, compare = compare, keywordRoot = p.trial and prefs.speciesParentKeyword or nil,
+        started = Date.timeToUserFormat(started, '%Y-%m-%dT%H:%M:%S'),
+    }
+    local problem
+    if mode == 'lightroom' and #selected > 0 then
+        scope:setCaption('Lightroom export starting at photo ' .. first)
+        job.export = {format='JPEG', quality=0.94, colorSpace='sRGB', fullSize=true}
+        bridge.write(child(batch, 'export-request.json'), job)
+        local ok, err = Tasks.pcall(function() return render(selected, byId, input, scope) end)
+        problem = err and tostring(err) or (not ok and 'Lightroom export failed' or nil)
+    end
+    for _, entry in ipairs(entries) do
+        if mode == 'lightroom' and not entry.file then
+            entry.error = entry.error or problem or 'No rendition'
+        end
+    end
+    job.renderSeconds = Date.currentTime()-started
+    job.canceled = scope:isCanceled()
+    bridge.write(child(batch, 'job.json'), job)
+    if job.canceled then return 0 end
+    scope:setCaption(mode .. ' | Identifying photos ' .. first .. ' to ' .. (first+#entries-1))
+    assert(Tasks.execute(command) == 0, 'BIDPIPE failed. See ' .. child(batch, 'runner.log'))
+    -- Only remove exports created in the new Lightroom staging directory.
+    if mode == 'lightroom' then
+        for _, entry in ipairs(entries) do
+            if entry.file and Paths.parent(entry.file) == input and Files.exists(entry.file) == 'file' then
+                Files.delete(entry.file)
+            end
+        end
+    end
+    local count = assert(tonumber(Files.readFile(child(batch, 'processed.txt'))))
+    return count, problem
+end
+
 local function process(context, run, photos, p)
     local scope = import 'LrProgressScope' { title = 'BIDPIPE bird identification' }
     scope:attachToFunctionContext(context)
     scope:setCancelable(true)
-    local failed, firstError = 0, nil
+    local modes = p.mode == 'compare' and {'embedded', 'lightroom'} or {p.mode}
+    local processed, expected, warning = 0, 0, nil
     for first = 1, #photos, p.batch do
-        if scope:isCanceled() then break end
-        local batch = child(run, string.format('%06d', first))
-        local input = child(batch, 'renders')
-        local command = bridge.command(child(_PLUGIN.path, 'RunBidpipe.ps1'), batch)
-        assert(Files.createAllDirectories(input))
+        if scope:isCanceled() or warning then break end
         local selected, entries, byId = {}, {}, {}
-        local started = Date.currentTime()
         for i = first, math.min(first+p.batch-1, #photos) do
             local photo = photos[i]
             local entry = bridge.entry(photo, p.trial, prefs.speciesParentKeyword)
@@ -90,72 +187,24 @@ local function process(context, run, photos, p)
                 entry.error = 'Video skipped'
             else
                 selected[#selected+1] = photo
+                if p.mode ~= 'lightroom' then entry.original = photo:getRawMetadata('path') end
             end
         end
-        scope:setCaption('Rendering photos starting at ' .. first .. ' of ' .. #photos)
-        if #selected > 0 then
-            local session = Export {
-                photosToExport = selected,
-                exportSettings = {
-                    LR_export_destinationType = 'specificFolder',
-                    LR_export_destinationPathPrefix = input,
-                    LR_export_useSubfolder = false, LR_collisionHandling = 'rename',
-                    LR_renamingTokensOn = false, LR_reimportExportedPhoto = false,
-                    LR_format = 'JPEG', LR_jpeg_quality = 0.94, LR_export_colorSpace = 'sRGB',
-                    LR_size_doConstrain = false, LR_useWatermark = false,
-                    LR_metadata_keywordOptions = 'none', LR_metadata_exportKeywords = false,
-                    LR_metadata_exportLocation = true,
-                },
-            }
-            -- A menu command owns the export session. Lightroom has not started it for us.
-            session:doExportOnCurrentTask()
-            for _, rendition in session:renditions {progressScope=scope, stopIfCanceled=true} do
-                local photo = rendition.photo
-                local entry = assert(byId[bridge.id(photo)])
-                local success, path = rendition:waitForRender()
-                if success then entry.file = path else entry.error = tostring(path) end
-                if scope:isCanceled() then break end
-            end
+        for i, mode in ipairs(modes) do
+            if scope:isCanceled() then break end
+            local count, err = runBatch(run, p, mode, first, entries, selected, byId, scope)
+            processed, expected = processed + count, expected + #entries
+            warning = err
+            scope:setPortionComplete((first-1)*#modes + i*#entries, #photos*#modes)
         end
-        local seen = {}
-        for _, entry in ipairs(entries) do
-            if entry.file then
-                local path = entry.file:lower()
-                assert(not seen[path], "Duplicate export path. Check virtual copies and file names.")
-                seen[path] = true
-            end
-            if not entry.file then
-                entry.error = entry.error or 'No rendition'
-                firstError = firstError or entry.error
-                failed = failed + 1
-            end
-        end
-        bridge.write(child(batch, 'job.json'), {
-            launcher = p.launcher, backend = p.backend, trial = p.trial, photos = entries,
-            export = {format="JPEG", quality=0.94, colorSpace="sRGB", fullSize=true},
-            keywordRoot = p.trial and prefs.speciesParentKeyword or nil,
-            started = Date.timeToUserFormat(started, '%Y-%m-%dT%H:%M:%S'),
-            renderSeconds = Date.currentTime()-started, canceled = scope:isCanceled(),
-        })
-        if scope:isCanceled() then break end
-        scope:setCaption('Identifying photos ' .. first .. ' to ' .. (first+#entries-1) .. ' of ' .. #photos)
-        assert(Tasks.execute(command) == 0, 'BIDPIPE failed. See ' .. child(batch, 'runner.log'))
-        -- Only remove our own staging exports once the runner confirms report copies.
-        for _, entry in ipairs(entries) do
-            if entry.file and Paths.parent(entry.file) == input and Files.exists(entry.file) == 'file' then Files.delete(entry.file) end
-        end
-        scope:setPortionComplete(first+#entries-1, #photos)
     end
     local canceled = scope:isCanceled()
     scope:done()
-    if not canceled and failed == #photos then
-        Dialogs.message('Lightroom export failed',
-            'No photos rendered. BIDPIPE did not run. First error: ' .. firstError ..
-            '\nCheck that Lightroom can export the selected originals as JPEGs. Details in ' .. run, 'warning')
-        return
-    end
-    Dialogs.message(canceled and 'BIDPIPE canceled' or 'BIDPIPE finished',
-        failed .. ' skipped or failed renders. Completed reports are in ' .. run)
+    local title = canceled and 'BIDPIPE canceled' or (processed == 0 and 'No images identified' or
+        (warning and 'BIDPIPE stopped' or 'BIDPIPE finished'))
+    Dialogs.message(title, processed .. ' of ' .. expected .. ' image inputs processed.\n' ..
+        (warning or 'See the run folder for reports and input errors.') .. '\n' .. run,
+        (warning or processed == 0) and 'warning' or 'info')
 end
 
 Tasks.startAsyncTask(function()

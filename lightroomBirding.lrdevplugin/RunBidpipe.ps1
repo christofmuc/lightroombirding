@@ -17,6 +17,43 @@ function Write-Manifest($photos) {
     [IO.File]::WriteAllText("$Batch\manifest.json", $json, $utf8)
 }
 
+$embedded = $job.mode -eq 'embedded'
+$extracted = @{}
+if ($embedded) {
+    $sources = @(foreach ($entry in $job.photos) {
+        if ($entry.original) {
+            @{id=$entry.id; file=$entry.original; stream=$entry.stream; metadata=$entry.metadata}
+        }
+    })
+    if ($sources.Count) {
+        $json = ConvertTo-Json -Depth 6 -InputObject @{version=1; photos=$sources}
+        [IO.File]::WriteAllText("$Batch\sources.json", $json, $utf8)
+        $ErrorActionPreference = 'Continue'
+        & $launcher.FullName --extract-previews "$Batch\previews" --manifest "$Batch\sources.json" 1>$null 2> "$Batch\extract.log"
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
+        $listing = "$Batch\previews\extraction.json"
+        if (!(Test-Path -LiteralPath $listing)) { throw "NEF extraction failed ($code). See extract.log." }
+        if ($code -ne 0 -and (Test-Path -LiteralPath "$Batch\previews\manifest.json")) {
+            throw "NEF extraction failed ($code). See extract.log."
+        }
+        foreach ($row in (Get-Content -Raw -Encoding UTF8 -LiteralPath $listing | ConvertFrom-Json)) {
+            $extracted.Add($row.id, $row)
+        }
+    }
+    foreach ($entry in $job.photos) {
+        $row = $extracted[$entry.id]
+        if ($row.file) {
+            if ($row.file -notmatch '^[0-9]{6}\.jpg$') { throw 'Unexpected extracted filename.' }
+            $entry | Add-Member -Force NoteProperty file "$Batch\previews\$($row.file)"
+            $entry.metadata = $row.metadata
+        } elseif (!$entry.error) {
+            $message = if ($row.error) { $row.error } else { 'No original path available' }
+            $entry | Add-Member -Force NoteProperty error $message
+        }
+    }
+}
+
 $photos = @(foreach ($entry in $job.photos) {
     if (!$entry.file) { continue }
     $item = @{id=$entry.id; file=$entry.file; metadata=$entry.metadata}
@@ -48,6 +85,16 @@ if ($photos.Count) {
     }
     # Keep a portable, replayable manifest after Lightroom removes the staging JPEGs.
     Write-Manifest $photos
+    if ($embedded) {
+        # The batch manifest is now authoritative. Drop the extractor's staging manifest.
+        Remove-Item -LiteralPath "$Batch\previews\manifest.json"
+        # Only disposable numbered JPEGs in this freshly created extraction directory.
+        foreach ($row in $extracted.Values) {
+            if ($row.file -match '^[0-9]{6}\.jpg$' -and $results.ContainsKey($row.id)) {
+                Remove-Item -LiteralPath "$Batch\previews\$($row.file)"
+            }
+        }
+    }
 }
 
 function Measure-Photo($entry) {
@@ -62,7 +109,7 @@ function Measure-Photo($entry) {
     $status = 'unlabeled'
     $rank = $null
     $regionHit = $null
-    if (!$r) { $status = 'render-error' }
+    if (!$r) { $status = if ($embedded) { 'preview-error' } else { 'render-error' } }
     elseif ($labels.Count) {
         $status = if ($labels -contains $r.suggestion.scientific) { 'match' } else { 'miss' }
         $position = 0
@@ -83,17 +130,31 @@ function Measure-Photo($entry) {
         method=$r.suggestion_source; whole_top5_rank=$rank; any_region_match=$regionHit
         regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
         detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
-        render_error=$entry.error
+        render_error=$entry.error; mode=$job.mode; extraction_ms=$extracted[$entry.id].extraction_ms
+        width=$r.width; height=$r.height
     }
 }
 
-$line = "Batch $name | $($photos.Count) rendered of $($job.photos.Count)"
+$details = foreach ($entry in $job.photos) {
+    $filename = if ($entry.original) { [IO.Path]::GetFileName($entry.original) }
+        elseif ($entry.file) { [IO.Path]::GetFileName($entry.file) } else { $entry.id }
+    $result = $results[$entry.id]
+    $label = if ($result) { "$($result.report_image) | $($result.suggestion.scientific)" }
+        else { $entry.error }
+    '<li>' + [Net.WebUtility]::HtmlEncode("$filename | $label") + '</li>'
+}
+$line = "Batch $name | $($photos.Count) analyzed of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
+elseif ($embedded) { $line += ' | <strong>No usable NEFs. BIDPIPE did not run.</strong>' }
 else { $line += ' | <strong>Lightroom exported no photos. BIDPIPE did not run.</strong> See job.json for render errors.' }
 if ($job.trial) {
     $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
+    if ($job.compare) {
+        $rows | Export-Csv -LiteralPath "$Batch\rows.csv" -NoTypeInformation -Encoding UTF8
+    }
     $rows | Export-Csv -LiteralPath "$root\evaluation.csv" -Append -NoTypeInformation -Encoding UTF8
     $stats = [pscustomobject]@{
+        mode=$job.mode; extraction_ms=($extracted.Values | Measure-Object -Property extraction_ms -Sum).Sum
         batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
         render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
@@ -106,21 +167,23 @@ if ($job.trial) {
     if ($stats.labeled) { $line += " | Suggested species matched $($stats.matched) of $($stats.labeled) labeled photos" }
 }
 $links = "$root\reports.html"
-[IO.File]::AppendAllText($links, "<p>$line</p>", $utf8)
+[IO.File]::AppendAllText($links, "<p>$line</p><details><summary>Files and results</summary><ol>$($details -join '')</ol></details>", $utf8)
 $summary = ''
 if ($job.trial) {
     $batches = Import-Csv -Encoding UTF8 -LiteralPath "$root\batches.csv"
     function Total($field) { ($batches | Measure-Object -Property $field -Sum).Sum }
     $labeled = Total labeled
     $rendered = Total rendered
+    $prep = if ($embedded) { 'NEF extraction ' + [math]::Round((Total extraction_ms)/1000,2) }
+            else { 'Lightroom export ' + [math]::Round((Total render_seconds),1) }
     $accuracy = if ($labeled) {
         "Suggested species matched <strong>$(Total matched) / $labeled</strong>. Whole-image top five matched <strong>$(Total whole_top5) / $labeled</strong>."
     } elseif ($rendered) { 'No scientific labels available for comparison.' }
-    else { 'No photos rendered. No predictions to evaluate.' }
+    else { 'No images analyzed. No predictions to evaluate.' }
     $summary = @"
-<p>$(Total selected) processed &middot; $rendered rendered &middot; $labeled with scientific labels</p>
+<p>$(Total selected) processed &middot; $rendered analyzed &middot; $labeled with scientific labels</p>
 <p>$accuracy</p>
-<p>Rendering and metadata $([math]::Round((Total render_seconds),1)) s &middot;
+<p>$prep s &middot;
 Engine including startup $([math]::Round((Total engine_seconds),1)) s</p>
 <p><a href="evaluation.csv">Per photo</a> &nbsp; <a href="batches.csv">Per batch</a></p>
 "@
@@ -128,9 +191,13 @@ Engine including startup $([math]::Round((Total engine_seconds),1)) s</p>
 $html = @"
 <!doctype html><meta charset=utf-8><title>BIDPIPE</title>
 <style>body{font:18px system-ui;margin:4em;color:#173b39}a{color:#006657}</style>
-<h1>BIDPIPE | Lightroom review</h1>
+<h1>BIDPIPE | $($job.mode) review</h1>
 $summary
 <h2>Completed batches</h2>
 $([IO.File]::ReadAllText($links, $utf8))
 "@
 [IO.File]::WriteAllText("$root\index.html", $html, $utf8)
+if ($job.compare) {
+    & "$PSScriptRoot\Compare.ps1" -Run (Split-Path -Parent $root) -Name $name -Mode $job.mode
+}
+[IO.File]::WriteAllText("$Batch\processed.txt", [string]$photos.Count, $utf8)
