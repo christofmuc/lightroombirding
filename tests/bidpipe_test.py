@@ -13,9 +13,10 @@ PLUGIN = Path(__file__).resolve().parents[1] / 'lightroomBirding.lrdevplugin'
 
 
 class MenuTest(unittest.TestCase):
-    def run_menu(self, trial=False, cancel=False, empty=False, mode="lightroom"):
+    def run_menu(self, trial=False, cancel=False, empty=False, mode="lightroom", place=""):
         lua = LuaRuntime()
         lua.globals().trial, lua.globals().cancel, lua.globals().empty = trial, cancel, empty
+        lua.globals().place = place
         lua.globals().mode = mode
         lua.globals().plugin = PLUGIN.as_posix()
         lua.execute(r"""
@@ -57,7 +58,7 @@ class MenuTest(unittest.TestCase):
                 } end},
                 LrFunctionContext={callWithContext=function(_, f) f({}) end},
                 LrDialogs={message=function(_, msg, kind) assert(kind~='critical',msg) end,
-                    presentModalDialog=function() assert(props.trial==false and props.mode=='embedded'); props.trial=trial; props.mode=mode; if mode=='compare' then trial=true end; return 'ok' end},
+                    presentModalDialog=function() assert(props.place=='' and props.online==false); props.place=place; assert(props.trial==false and props.mode=='embedded'); props.trial=trial; props.mode=mode; if mode=='compare' then trial=true end; return 'ok' end},
                 LrFileUtils={createAllDirectories=function() return true,true end,
                     readFile=function() return '1' end, exists=function() return 'file' end, chooseUniqueFileName=function(p) return p end},
                 LrPathUtils={child=function(a,b) return a..'/'..b end, parent=noop,
@@ -118,6 +119,15 @@ class MenuTest(unittest.TestCase):
         self.assertNotIn('file', jobs[0]['photos'][0])
         self.assertIn('file', jobs[1]['photos'][0])
 
+    def test_place_hint_keeps_gps_and_requires_opt_in(self):
+        _, jobs = self.run_menu(mode='compare', place='  Neusiedler See  ')
+        for job in jobs:
+            self.assertEqual(job['place'], 'Neusiedler See')
+            self.assertFalse(job['online'])
+            self.assertEqual(job['photos'][0]['metadata']['latitude'], 51.2)
+        _, jobs = self.run_menu()
+        self.assertNotIn('place', jobs[0])
+
     def test_selected_batches(self):
         calls, jobs = self.run_menu(trial=True)
         self.assertEqual(calls, 2)
@@ -141,6 +151,17 @@ class MenuTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('powershell.exe'), 'Windows adapter')
 class AdapterTest(unittest.TestCase):
+    def test_offline_place_aliases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for name, file in [('Austria','country-AT.json'), ('AT','country-AT.json'),
+                               ('Lake Neusiedl','neusiedler-see.json')]:
+                cache = Path(temp)/file
+                cache.touch()
+                result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
+                    '-ExecutionPolicy','RemoteSigned','-File',PLUGIN/'Place.ps1','-Cache',temp,
+                    '-Place',name], text=True)
+                self.assertEqual(Path(result.strip()), cache)
+
     def test_comparison_joins_by_id(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

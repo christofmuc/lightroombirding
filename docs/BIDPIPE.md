@@ -1,6 +1,6 @@
 # Trying BIDPIPE in Lightroom Classic on Windows
 
-This branch adds a read-only command. The existing keyword lookup and eBird export commands remain separate. Identification never writes species, keywords, counts or flags. No image upload or external service is involved.
+This branch adds a read-only command. The existing keyword lookup and eBird export commands remain separate. Identification never writes species, keywords, counts or flags. Images stay local. Only the optional place lookup uses external services.
 
 ## Set up
 
@@ -18,7 +18,19 @@ $env:ORT_DYLIB_PATH = 'D:\bird\runtime\onnxruntime.dll'
 exit $LASTEXITCODE
 ~~~
 
-For CUDA, also put the required DLL directories on the launcher's PATH. A launcher may supply --occurrences with a local cache for seasonal weighting. The plugin itself makes no occurrence queries. Avoid percent signs and exclamation marks in the plugin and run directory paths.
+For CUDA, also put the required DLL directories on the launcher's PATH. Leave --occurrences out of the launcher when using the Place hint field. Avoid percent signs and exclamation marks in the plugin and run directory paths.
+
+## Place hint
+
+Enter one place for the whole selection, even if the photos have no GPS. This is a ranking hint and leaves GPS and the catalog untouched. It applies even to photos with coordinates. Leave the field blank for the original behavior. The field and online consent reset with each dialog.
+
+- Enter Austria, Österreich or AT for the country. Neusiedler See and Lake Neusiedl use the same cross-border rectangle including Seewinkel (47.60–47.99 N, 16.55–17.06 E).
+- For a new name, enable online lookup once. Recognized countries use their ISO code. Other town names are sent to [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api). A country suffix like “Illmitz, AT” can resolve ambiguity. A unique match uses a roughly 50 km square. Check the resolved place in the report.
+- The downloader requests monthly counts of georeferenced bird observations from [GBIF](https://techdocs.gbif.org/en/openapi/v1/occurrence) for all twelve months, using only the country or area. No image, individual GPS, catalog ID or capture date is sent. The cache is in %LOCALAPPDATA%\BIDPIPE\Places. Remove a cache file to refresh it on the next online lookup. To preload independently, run Place.ps1 -Place Austria -Online in PowerShell.
+- Each photo uses its capture month. Missing month, ambiguous name, unavailable network or cache miss leaves the visual ranking available. Development CSV fields include place, location_status, visual_leader and changed_by_place. The interactive report keeps visual and weighted alternatives for each crop.
+- Observation counts reflect observer effort and coverage. They provide a bounded ranking adjustment and cannot establish sighting probability or exclude nonbirds. The model still only proposes birds.
+
+To replay the same weighting, add --occurrences .\000001\place.json to the replay command below if that file exists.
 
 ## Image source
 

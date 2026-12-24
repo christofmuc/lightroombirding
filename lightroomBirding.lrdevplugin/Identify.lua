@@ -22,6 +22,7 @@ local function options(context, count)
     p.batch = prefs.bidpipeBatch or 50
     p.mode = 'embedded'
     p.trial = false
+    p.place, p.online = '', false
     local function pathRow(label, key, folder)
         return f:row {
             f:static_text { title = label, width = 90 },
@@ -48,6 +49,14 @@ local function options(context, count)
                     {title='Compare both (always saves development trial data)', value='compare'},
                 }},
             },
+            f:row {
+                f:static_text { title = 'Place hint', width = 90 },
+                f:edit_field { value = View.bind 'place', width_in_chars = 40 },
+                f:static_text { title = 'Optional, for all selected photos' },
+            },
+            f:static_text { title = 'Try Austria or Neusiedler See. Uses the capture month. GPS stays unchanged.' },
+            f:checkbox { title = 'Look up uncached places online (place name to Open-Meteo, area to GBIF)',
+                value = View.bind 'online' },
             pathRow('Launcher (.ps1)', 'launcher', false),
             pathRow('Save runs in', 'folder', true),
             f:row {
@@ -68,6 +77,7 @@ local function options(context, count)
         },
     }
     if answer ~= 'ok' then return end
+    p.place = util.trim(p.place or '')
     if p.mode == 'compare' then p.trial = true end
     assert(p.launcher:lower():match('%.ps1$') and Files.exists(p.launcher) == 'file',
         'Select a local BIDPIPE PowerShell launcher.')
@@ -134,6 +144,7 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
     local started = Date.currentTime()
     local job = {
         launcher = p.launcher, backend = p.backend, trial = p.trial, photos = entries,
+        place = p.place ~= '' and p.place or nil, online = p.online,
         mode = mode, compare = compare, keywordRoot = p.trial and prefs.speciesParentKeyword or nil,
         started = Date.timeToUserFormat(started, '%Y-%m-%dT%H:%M:%S'),
     }
@@ -154,8 +165,13 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
     job.canceled = scope:isCanceled()
     bridge.write(child(batch, 'job.json'), job)
     if job.canceled then return 0 end
-    scope:setCaption(mode .. ' | Identifying photos ' .. first .. ' to ' .. (first+#entries-1))
+    scope:setCaption(mode .. (job.place and ' | ' .. job.place or '') .. ' | Identifying photos ' .. first .. ' to ' .. (first+#entries-1))
     assert(Tasks.execute(command) == 0, 'BIDPIPE failed. See ' .. child(batch, 'runner.log'))
+    local notice = child(batch, 'place-warning.txt')
+    if Files.exists(notice) then
+        p.placeWarning = Files.readFile(notice)
+        p.online = false
+    end
     -- Only remove exports created in the new Lightroom staging directory.
     if mode == 'lightroom' then
         for _, entry in ipairs(entries) do
@@ -203,8 +219,9 @@ local function process(context, run, photos, p)
     local title = canceled and 'BIDPIPE canceled' or (processed == 0 and 'No images identified' or
         (warning and 'BIDPIPE stopped' or 'BIDPIPE finished'))
     Dialogs.message(title, processed .. ' of ' .. expected .. ' image inputs processed.\n' ..
+        (p.placeWarning and p.placeWarning .. '\n' or '') ..
         (warning or 'See the run folder for reports and input errors.') .. '\n' .. run,
-        (warning or processed == 0) and 'warning' or 'info')
+        (warning or p.placeWarning or processed == 0) and 'warning' or 'info')
 end
 
 Tasks.startAsyncTask(function()

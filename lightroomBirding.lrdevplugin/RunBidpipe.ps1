@@ -66,6 +66,16 @@ if ($photos.Count) {
     Write-Manifest $photos
     $engineArgs = @('--backend', $job.backend, '--detector', 'mask', '--recovery-threshold', '0.15',
         '--manifest', "$Batch\manifest.json", '--report', "$Batch\report")
+    if ($job.place) {
+        try {
+            $cache = & "$PSScriptRoot\Place.ps1" -Place $job.place -Online:([bool]$job.online)
+            Copy-Item -LiteralPath $cache -Destination "$Batch\place.json" -ErrorAction Stop
+            $engineArgs += @('--occurrences', "$Batch\place.json")
+        } catch {
+            $warning = "Visual only. " + $_.Exception.Message
+            [IO.File]::WriteAllText("$Batch\place-warning.txt", $warning, $utf8)
+        }
+    }
     # Windows PowerShell treats native stderr as non-terminating errors during redirection.
     $ErrorActionPreference = 'Continue'
     & $launcher.FullName @engineArgs 1>$null 2> "$Batch\engine.log"
@@ -131,6 +141,9 @@ function Measure-Photo($entry) {
         regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
         detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
         render_error=$entry.error; mode=$job.mode; extraction_ms=$extracted[$entry.id].extraction_ms
+        place=$r.occurrence.place; location_status=$r.occurrence.status
+        visual_leader=$(if ($r.suggestions) { $r.suggestions[0].scientific })
+        changed_by_place=$(if ($r.weighted) { $r.suggestions[0].id -ne $r.weighted[0].id })
         width=$r.width; height=$r.height
     }
 }
@@ -147,6 +160,18 @@ $line = "Batch $name | $($photos.Count) analyzed of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
 elseif ($embedded) { $line += ' | <strong>No usable NEFs. BIDPIPE did not run.</strong>' }
 else { $line += ' | <strong>Lightroom exported no photos. BIDPIPE did not run.</strong> See job.json for render errors.' }
+if ($job.place -and $photos.Count) {
+    $applied = @($report.results | Where-Object { $_.occurrence.status -eq 'available' }).Count
+    $changed = @($report.results | Where-Object { $_.weighted -and $_.suggestions[0].id -ne $_.weighted[0].id }).Count
+    $resolved = $report.results[0].occurrence.place
+    if (!$resolved) { $resolved = $job.place }
+    $line += ' | ' + [Net.WebUtility]::HtmlEncode($resolved) + " | Weighted $applied of $($photos.Count), changed $changed top choices"
+    if (!$applied -and !$warning) {
+        $warning = 'Visual only. No matching monthly data for these photos.'
+        [IO.File]::WriteAllText("$Batch\place-warning.txt", $warning, $utf8)
+    }
+    if ($warning) { $line += ' | ' + [Net.WebUtility]::HtmlEncode($warning) }
+}
 if ($job.trial) {
     $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
     if ($job.compare) {
