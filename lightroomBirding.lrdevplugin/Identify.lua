@@ -12,16 +12,16 @@ local child = Paths.child
 local function options(context, count)
     local f = View.osFactory()
     local p = import 'LrBinding'.makePropertyTable(context)
-    local localConfig = child(_PLUGIN.path, 'launcher.txt')
-    p.launcher = prefs.birdpipeLauncher or prefs.bidpipeLauncher or ''
-    if p.launcher == '' and Files.exists(localConfig) then
-        p.launcher = util.trim(Files.readFile(localConfig))
+    local localConfig = child(_PLUGIN.path, 'engine.txt')
+    p.engine = prefs.birdpipeEngine or ''
+    if p.engine == '' and Files.exists(localConfig) then
+        p.engine = util.trim(Files.readFile(localConfig))
     end
     local docs = Paths.getStandardFilePath('documents')
     local legacy = prefs.bidpipeFolder
     if legacy == child(docs, 'BIDPIPE') then legacy = nil end
     p.folder = prefs.birdpipeFolder or legacy or child(docs, 'Birdpipe')
-    p.backend = prefs.birdpipeBackend or prefs.bidpipeBackend or 'cuda16'
+    p.backend = MAC_ENV and 'cpu' or prefs.birdpipeBackend or prefs.bidpipeBackend or 'cuda16'
     p.batch = prefs.birdpipeBatch or prefs.bidpipeBatch or 50
     p.mode = 'embedded'
     p.trial = false
@@ -60,11 +60,11 @@ local function options(context, count)
             f:static_text { title = 'Use a country, region or local name. Add a country code if ambiguous.' },
             f:checkbox { title = 'Look up uncached places online (GBIF regions and counts, Photon for other names)',
                 value = View.bind 'online' },
-            pathRow('Launcher (.ps1)', 'launcher', false),
+            pathRow('Birdpipe app', 'engine', false),
             pathRow('Save runs in', 'folder', true),
             f:row {
                 f:static_text { title = 'Runtime', width = 90 },
-                f:popup_menu { value = View.bind 'backend', items = {
+                f:popup_menu { value = View.bind 'backend', items = MAC_ENV and {{title='CPU', value='cpu'}} or {
                     {title='CUDA FP16', value='cuda16'}, {title='CUDA', value='cuda'},
                     {title='CPU', value='cpu'},
                 }},
@@ -76,16 +76,20 @@ local function options(context, count)
             f:checkbox { title = 'Development trial | Save catalog labels, keywords and evaluation data',
                 value = View.bind 'trial' },
             f:static_text { title = 'Runs retain JPEGs, GPS if available and local reports. No catalog changes.' },
-            f:static_text { title = 'Choose a trusted launcher and a private folder with enough space. Cancel takes effect between engine runs.' },
+            f:static_text { title = 'Choose a trusted executable and a private folder with enough space. Cancel takes effect between engine runs.' },
         },
     }
     if answer ~= 'ok' then return end
     p.place = util.trim(p.place or '')
     if p.mode == 'compare' then p.trial = true end
-    assert(p.launcher:lower():match('%.ps1$') and Files.exists(p.launcher) == 'file',
-        'Select a local Birdpipe PowerShell launcher.')
-    assert(p.folder:match('^%a:[/\\]'), 'Choose an absolute Windows output folder.')
-    prefs.birdpipeFolder, prefs.birdpipeLauncher = p.folder, p.launcher
+    local function absolute(path)
+        if MAC_ENV then return path:sub(1,1) == '/' end
+        return path:match('^%a:[/\\]') or path:match('^\\\\')
+    end
+    assert(absolute(p.engine) and Files.exists(p.engine) == 'file'
+        and (MAC_ENV or p.engine:lower():match('%.exe$')), 'Select the local Birdpipe executable.')
+    assert(absolute(p.folder), 'Choose an absolute output folder.')
+    prefs.birdpipeFolder, prefs.birdpipeEngine = p.folder, p.engine
     prefs.birdpipeBackend, prefs.birdpipeBatch = p.backend, p.batch
     return p
 end
@@ -142,11 +146,11 @@ local function runBatch(run, p, mode, first, entries, selected, byId, scope)
     local folder = compare and child(run, mode) or run
     local batch = child(folder, string.format('%06d', first))
     local input = child(batch, 'renders')
-    local command = bridge.command(child(_PLUGIN.path, 'RunBirdpipe.ps1'), batch)
+    local command = bridge.command(p.engine, batch)
     assert(Files.createAllDirectories(batch))
     local started = Date.currentTime()
     local job = {
-        launcher = p.launcher, backend = p.backend, trial = p.trial, photos = entries,
+        backend = p.backend, trial = p.trial, photos = entries,
         place = p.place ~= '' and p.place or nil, online = p.online,
         mode = mode, compare = compare, keywordRoot = p.trial and prefs.speciesParentKeyword or nil,
         started = Date.timeToUserFormat(started, '%Y-%m-%dT%H:%M:%S'),

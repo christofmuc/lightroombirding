@@ -76,13 +76,21 @@ function M.entry(photo, trial, parent)
     }
 end
 
-function M.command(script, batch)
+-- Only trusted executable and directory paths cross the shell boundary.
+-- User input (including the place name) stays in job.json.
+function M.command(engine, batch)
     local function quote(path)
-        assert(not path:find('[%%!"%c]'), 'Choose paths without %, !, quotes or control characters.')
+        assert(not path:find('%c'), 'Control character in path.')
+        if MAC_ENV then
+            return "'" .. path:gsub("'", "'\\''") .. "'"
+        end
+        assert(not path:find('[%%!"]'), 'Choose paths without %, ! or double quotes.')
         return '"' .. path .. '"'
     end
-    return 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ' .. quote(script)
-        .. ' -Batch ' .. quote(batch) .. ' > ' .. quote(batch .. '\\runner.log') .. ' 2>&1'
+    local cmd = quote(engine) .. ' --batch ' .. quote(batch)
+    if MAC_ENV then return cmd end
+    -- cmd.exe strips the first and last quotes around a quoted executable.
+    return '"' .. cmd .. '"'
 end
 
 return M
