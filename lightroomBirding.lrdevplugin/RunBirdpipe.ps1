@@ -69,7 +69,7 @@ if ($photos.Count) {
         '--worker-dir', (Join-Path $env:LOCALAPPDATA 'Birdpipe\Workers'))
     if ($job.place) {
         try {
-            $cache = & "$PSScriptRoot\Place.ps1" -Place $job.place -Online:([bool]$job.online)
+            $cache = & "$PSScriptRoot\Place.ps1" -Launcher $launcher.FullName -Place $job.place -Online:([bool]$job.online)
             [IO.File]::WriteAllText("$Batch\place-source.txt", $cache, $utf8)
             Copy-Item -LiteralPath $cache -Destination "$Batch\place.json" -ErrorAction Stop
             $engineArgs += @('--occurrences', "$Batch\place.json")
@@ -174,16 +174,26 @@ function Measure-Photo($entry) {
             if ($labels -contains $region.suggestion.scientific) { $regionHit = $true }
         }
     }
+    $species = @($r.verdict.taxa | Where-Object { $_.scientific -and $_.rank -ne 'genus' })
     [pscustomobject]@{
+        needs_review=$r.needs_review; clear_region=$r.clear_region; diagnostics=($r.diagnostics -join ', ')
+        verdict_species_count=$species.Count
+        verdict_any_agrees=$(if ($labels.Count -and $species.Count) { @($species | Where-Object { $labels -contains $_.scientific }).Count -gt 0 })
         batch=$name; photo_id=$entry.id; source_file=$ref.source; copy=$ref.copy
         labels=($labels -join ', '); label_common=$common
         label_source=$(if ($labels.Count) { $source } elseif ($ref.common) { 'Birding' } elseif ($common) { 'keyword' })
+        surprise_types=(($r.surprises.kind | Sort-Object -Unique) -join ', ')
+        surprise_species=(($r.surprises.scientific | Sort-Object -Unique) -join ', ')
+        strong_surprise=@($r.surprises | Where-Object strong_crop).Count -gt 0
         verdict=$r.verdict.primary.scientific; verdict_method=$r.verdict.method
         primary_region=$r.verdict.primary_region; center_candidate=$r.verdict.center_candidate
         verdict_taxa=($r.verdict.taxa.scientific -join ', ')
-        verdict_agrees=$(if ($r.verdict -and $labels.Count) { $labels -contains $r.verdict.primary.scientific })
+        verdict_unresolved=($r.verdict.method -eq 'unresolved' -or $r.verdict.primary.rank -eq 'genus')
+        verdict_agrees=$(if ($r.verdict -and $labels.Count -and $r.verdict.method -ne 'unresolved' -and $r.verdict.primary.rank -ne 'genus') { $labels -contains $r.verdict.primary.scientific })
         status=$status; suggestion=$r.suggestion.scientific; score=$r.suggestion.score
-        rejected=$r.non_bird.rejected; non_bird_candidate=$r.non_bird.scientific; non_bird_margin=$r.non_bird.margin
+        rejected=$(if ($r.verdict) { $r.verdict.method -eq 'non_bird' } else { $r.non_bird.rejected })
+        frame_rejected=$r.non_bird.rejected; frame_review=($r.frame_review_reasons -join ', ')
+        non_bird_candidate=$r.non_bird.scientific; non_bird_margin=$r.non_bird.margin
         method=$r.suggestion_source; identification_rank=$r.suggestion.rank; whole_top5_rank=$rank; any_region_match=$regionHit
         regions=$(if ($r) { @($r.regions).Count }); review=($r.review_reasons -join ', ')
         detection_ms=$r.timing_ms.detection; classification_render_ms=$r.timing_ms.classification_and_rendering
@@ -199,8 +209,10 @@ $details = foreach ($entry in $job.photos) {
     $filename = if ($entry.original) { [IO.Path]::GetFileName($entry.original) }
         elseif ($entry.file) { [IO.Path]::GetFileName($entry.file) } else { $entry.id }
     $result = $results[$entry.id]
-    $label = if ($result.verdict.primary) {
-        "$($result.report_image) | Verdict $($result.verdict.primary.scientific) | $($result.verdict.method) | Frame $($result.suggestion.scientific)"
+    $label = if ($result.verdict.method -eq 'unresolved') {
+        "$($result.report_image) | Bird | Species unresolved"
+    } elseif ($result.verdict.primary) {
+        "$($result.report_image) | Verdict $($result.verdict.taxa.scientific -join ', ') | $($result.verdict.method)"
     } elseif ($result.non_bird.rejected) {
         "$($result.report_image) | Likely non-bird ($($result.non_bird.common) $($result.non_bird.scientific))"
     } elseif ($result.suggestion.rank -eq 'genus') {
@@ -213,8 +225,10 @@ $line = "Batch $name | $($photos.Count) analyzed of $($job.photos.Count)"
 if ($photos.Count) { $line = "<a href='$name/report/index.html'>$line</a>" }
 elseif ($embedded) { $line += ' | <strong>No usable NEFs. Birdpipe did not run.</strong>' }
 else { $line += ' | <strong>Lightroom exported no photos. Birdpipe did not run.</strong> See job.json for render errors.' }
-$rejected = @($results.Values | Where-Object { $_.non_bird.rejected }).Count
-$broad = @($results.Values | Where-Object { $_.suggestion.rank -eq 'genus' }).Count
+$rejected = @($results.Values | Where-Object { $_.verdict.method -eq 'non_bird' -or (!$_.verdict -and $_.non_bird.rejected) }).Count
+$needsReview = @($results.Values | Where-Object needs_review).Count
+$line += " | Needs review $needsReview"
+$broad = @($results.Values | Where-Object { $_.verdict.method -eq 'unresolved' -or $_.verdict.primary.rank -eq 'genus' }).Count
 if ($broad) { $line += " | Species unresolved $broad" }
 if ($rejected) { $line += " | Likely non-birds $rejected" }
 if ($job.place -and $photos.Count) {
@@ -231,12 +245,27 @@ if ($job.place -and $photos.Count) {
 }
 if ($job.trial) {
     $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
+    $alerts = @(foreach ($r in $report.results) {
+        foreach ($a in $r.surprises) {
+            [pscustomobject]@{
+                batch=$name; photo_id=$r.photo_id; image=$r.report_image; region=$a.region
+                place=$r.occurrence.place; month=$r.metadata.month; kind=$a.kind
+                scientific=$a.scientific; common=$a.common; strong_crop=$a.strong_crop
+                visual_score=$a.visual_score; visual_leader=$a.visual_leader; weighted_leader=$a.weighted_leader
+                month_reports=$a.month_reports; all_months_reports=$a.annual_reports
+                month_total=$r.occurrence.coverage.month_total; all_months_total=$r.occurrence.coverage.annual_total
+            }
+        }
+    })
+    if ($alerts.Count) {
+        $alerts | Export-Csv -LiteralPath "$root\surprises.csv" -Append -NoTypeInformation -Encoding UTF8
+    }
     $references = @{}
     foreach ($row in $rows) {
         if (!$row.label_source -or !$results.ContainsKey($row.photo_id)) { continue }
         $references[$row.photo_id] = @{
             labels=$row.labels; common=$row.label_common; filename=$row.source_file
-            source=$row.label_source; status=$row.status; region=$row.any_region_match; verdict_agrees=$row.verdict_agrees
+            source=$row.label_source; status=$row.status; region=$row.any_region_match; verdict_agrees=$row.verdict_agrees; verdict_any_agrees=$row.verdict_any_agrees
         }
     }
     if ($references.Count) {
@@ -258,11 +287,13 @@ if ($job.trial) {
         mode=$job.mode; extraction_ms=($extracted.Values | Measure-Object -Property extraction_ms -Sum).Sum
         batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
         render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
-        unresolved=$broad; rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
+        needs_review=$needsReview; unresolved=$broad; rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
         worker_pid=$report.worker_pid; worker_reused=$report.worker_reused
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
         taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
         labeled=@($rows | Where-Object { $_.labels -and $results.ContainsKey($_.photo_id) }).Count
+        unusual_photos=@($rows | Where-Object surprise_types).Count
+        strong_surprises=@($rows | Where-Object strong_surprise).Count
         verdict_matched=@($rows | Where-Object verdict_agrees).Count
         verdict_labeled=@($rows | Where-Object { $null -ne $_.verdict_agrees }).Count
         region_matched=@($rows | Where-Object any_region_match).Count
@@ -283,10 +314,14 @@ if ($job.trial) {
     $prep = if ($embedded) { 'NEF extraction ' + [math]::Round((Total extraction_ms)/1000,2) }
             else { 'Lightroom export ' + [math]::Round((Total render_seconds),1) }
     $accuracy = if ($labeled) {
-        "Earlier labels are unverified. Photo verdict agreement <strong>$(Total verdict_matched) / $(Total verdict_labeled)</strong>. Frame agreement <strong>$(Total matched) / $labeled</strong>. Any region <strong>$(Total region_matched) / $labeled</strong>. Visual top five <strong>$(Total whole_top5) / $labeled</strong>."
+        "Earlier labels are unverified. Species unresolved <strong>$(Total unresolved)</strong>. Verdict agreement on resolved labels <strong>$(Total verdict_matched) / $(Total verdict_labeled)</strong>. Frame agreement <strong>$(Total matched) / $labeled</strong>. Any region <strong>$(Total region_matched) / $labeled</strong>. Visual top five <strong>$(Total whole_top5) / $labeled</strong>."
     } elseif ($rendered) { 'No scientific labels available for comparison.' }
     else { 'No images analyzed. No predictions to evaluate.' }
+    $unusual = if (Test-Path -LiteralPath "$root\surprises.csv") {
+        "<p><a href='surprises.csv'>Review unusual suggestions</a> &middot; $(Total unusual_photos) photos &middot; $(Total strong_surprises) with strong crop support</p>"
+    }
     $summary = @"
+$unusual
 <p>$(Total selected) processed &middot; $rendered analyzed &middot; $labeled with scientific labels</p>
 <p>$accuracy</p>
 <p>$prep s &middot;

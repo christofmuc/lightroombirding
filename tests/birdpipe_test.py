@@ -151,31 +151,23 @@ class MenuTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('powershell.exe'), 'Windows adapter')
 class AdapterTest(unittest.TestCase):
-    def test_offline_place_aliases(self):
-        with tempfile.TemporaryDirectory() as temp:
-            for name, file in [('Austria','country-AT.json'), ('AT','country-AT.json'), ('\u00d6sterreich','country-AT.json'),
-                               ('USA','country-US.json'), ('New Hampshire','gadm-USA.30_1.json'), ('Lake Neusiedl','neusiedler-see.json')]:
-                cache = Path(temp)/file
-                cache.touch()
-                result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
-                    '-ExecutionPolicy','RemoteSigned','-File',PLUGIN/'Place.ps1','-Cache',temp,
-                    '-Place',name], text=True)
-                self.assertEqual(Path(result.strip()), cache)
-
-    def test_plugin_local_offline_fallback(self):
+    def test_place_delegates_to_engine(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            script = root/'Place.ps1'
-            shutil.copyfile(PLUGIN/'Place.ps1', script)
-            (root/'Places').mkdir()
-            import hashlib
-            term = 'test offline place'
-            key = hashlib.sha256(term.encode()).hexdigest().upper()
-            cache = root/'Places'/f'place-{key}.json'
-            cache.touch()
-            result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
-                '-ExecutionPolicy','RemoteSigned','-File',script,'-Place',term], text=True)
-            self.assertEqual(Path(result.strip()), cache)
+            launcher = root / 'fake.ps1'
+            (root/'counts.json').touch()
+            launcher.write_text("""if ($args[0] -ne '--resolve-place' -or $args[1] -ne 'Sample Bay, AU') { exit 3 }
+if ($args[2] -ne '--place-cache' -or $args[3] -ne $PSScriptRoot) { exit 4 }
+if ($args.Count -eq 5 -and $args[4] -ne '--online') { exit 5 }
+$args.Count | Set-Content "$PSScriptRoot/count.txt"
+Write-Output "$PSScriptRoot/counts.json"
+exit 0""",encoding='ascii')
+            for online in (False,True):
+                result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
+                    '-ExecutionPolicy','RemoteSigned','-File',PLUGIN/'Place.ps1','-Cache',temp,
+                    '-Launcher',launcher,'-Place','Sample Bay, AU'] + (['-Online'] if online else []), text=True)
+                self.assertEqual(Path(result.strip()), root/'counts.json')
+                self.assertEqual(int((root/'count.txt').read_text()), 4 + int(online))
 
     def test_comparison_joins_by_id(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -222,7 +214,8 @@ class AdapterTest(unittest.TestCase):
                     New-Item -ItemType File -Path "$out\photos\$($p.id).jpg" | Out-Null
                     @{photo_id=$p.id;report_image="photos/$($p.id).jpg";suggestion=$s;
                       suggestions=@(@{scientific='Other'},$s);regions=@()
-                      verdict=@{primary=$s;taxa=@($s);method='single_region';primary_region=1}}
+                      surprises=@(if ($p.id -eq 'b') { @{kind='seasonal';scientific='Anas platyrhynchos';strong_crop=$true} })
+                      verdict=@{primary=$s;taxa=@($s; if ($p.id -eq 'b') { @{scientific='Passer domesticus'} });method='single_region';primary_region=1}}
                 })
                 @{version=1;results=$results;worker_pid=123;worker_reused=$true} | ConvertTo-Json -Depth 6 | Set-Content "$out\results.json"
                 exit 0
@@ -254,8 +247,16 @@ class AdapterTest(unittest.TestCase):
                              ['match','miss','unlabeled','render-error','miss','species-unresolved','render-error'])
             self.assertEqual(rows[5]['identification_rank'], 'genus')
             self.assertEqual(rows[5]['score'], '')
+            self.assertEqual(rows[5]['verdict_unresolved'], 'True')
+            self.assertEqual(rows[5]['verdict_agrees'], '')
             self.assertEqual(rows[0]['verdict_agrees'], 'True')
             self.assertEqual(rows[1]['verdict_agrees'], 'False')
+            self.assertEqual(rows[1]['verdict_any_agrees'], 'True')
+            self.assertEqual(rows[1]['verdict_species_count'], '2')
+            with (root/'surprises.csv').open(encoding='utf-8-sig') as file:
+                alerts = list(csv.DictReader(file))
+            self.assertEqual([(a['photo_id'], a['kind']) for a in alerts], [('b', 'seasonal')])
+            self.assertEqual(rows[1]['strong_surprise'], 'True')
             self.assertEqual(rows[1]['label_source'], 'XMP')
             self.assertEqual(rows[1]['labels'], 'Passer domesticus')
             refs = json.loads((root/'000000/references.json').read_bytes())
