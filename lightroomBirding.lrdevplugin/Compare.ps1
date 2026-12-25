@@ -20,6 +20,8 @@ if ($Mode -eq 'lightroom') {
         [pscustomobject]@{
             batch=$Name; photo_id=$e.photo_id; file=$e.source_file; copy=$e.copy; labels=$e.labels
             outcome=$outcome; agreement=$(if ($e.suggestion -and $d.suggestion) { $e.suggestion -eq $d.suggestion })
+            embedded_verdict=$e.verdict; lightroom_verdict=$d.verdict
+            embedded_verdict_agrees=$e.verdict_agrees; lightroom_verdict_agrees=$d.verdict_agrees
             embedded=$e.suggestion; lightroom=$d.suggestion
             embedded_rejected=$e.rejected; lightroom_rejected=$d.rejected
             embedded_score=$e.score; lightroom_score=$d.score

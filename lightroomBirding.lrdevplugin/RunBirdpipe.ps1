@@ -109,6 +109,32 @@ if ($photos.Count) {
     }
 }
 
+# Older exports may carry flat scientific keywords only in the original's XMP.
+# Read them after inference, only for development trials. Ignore unrelated metadata.
+function Get-SidecarNames($entry) {
+    if (!$entry.original -or $entry.reference.copy) { return }
+    try {
+        $path = [IO.Path]::ChangeExtension($entry.original, '.xmp')
+        if (![IO.File]::Exists($path)) { return }
+        $settings = New-Object System.Xml.XmlReaderSettings
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+        $settings.MaxCharactersInDocument = 8MB
+        $xml = New-Object System.Xml.XmlDocument
+        $xml.XmlResolver = $null
+        $reader = [Xml.XmlReader]::Create($path, $settings)
+        try { $xml.Load($reader) } finally { $reader.Dispose() }
+        $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+        $ns.AddNamespace('dc','http://purl.org/dc/elements/1.1/')
+        $ns.AddNamespace('rdf','http://www.w3.org/1999/02/22-rdf-syntax-ns#')
+        $tags = @($xml.SelectNodes('//dc:subject/rdf:Bag/rdf:li', $ns) | ForEach-Object { $_.InnerText.Trim() })
+        if ($tags -notcontains 'Birds' -and (!$job.keywordRoot -or $tags -notcontains $job.keywordRoot)) { return }
+        $tags | Where-Object { $_ -cmatch '^[A-Z][a-z]+ [a-z][a-z-]+( [a-z][a-z-]+)?$' } | Sort-Object -Unique
+    } catch {
+        Write-Warning "Unable to read XMP keywords for $($entry.id)."
+    }
+}
+
 function Measure-Photo($entry) {
     $r = $results[$entry.id]
     $ref = $entry.reference
@@ -117,6 +143,11 @@ function Measure-Photo($entry) {
     if (!$labels.Count) {
         $labels = @($ref.synonyms -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $source = 'keyword'
+    }
+    $common = if ($ref.common) { $ref.common } else { $ref.keywords }
+    if (!$labels.Count -and !$common) {
+        $labels = @(Get-SidecarNames $entry)
+        $source = 'XMP'
     }
     $status = 'unlabeled'
     $rank = $null
@@ -130,6 +161,8 @@ function Measure-Photo($entry) {
     }
     elseif ($labels.Count) {
         $status = if ($labels -contains $r.suggestion.scientific) { 'match' } else { 'miss' }
+    }
+    if ($r -and $labels.Count) {
         $position = 0
         foreach ($candidate in ($r.suggestions | Select-Object -First 5)) {
             $position++
@@ -143,7 +176,12 @@ function Measure-Photo($entry) {
     }
     [pscustomobject]@{
         batch=$name; photo_id=$entry.id; source_file=$ref.source; copy=$ref.copy
-        labels=($labels -join ', '); label_source=$(if ($labels.Count) { $source })
+        labels=($labels -join ', '); label_common=$common
+        label_source=$(if ($labels.Count) { $source } elseif ($ref.common) { 'Birding' } elseif ($common) { 'keyword' })
+        verdict=$r.verdict.primary.scientific; verdict_method=$r.verdict.method
+        primary_region=$r.verdict.primary_region; center_candidate=$r.verdict.center_candidate
+        verdict_taxa=($r.verdict.taxa.scientific -join ', ')
+        verdict_agrees=$(if ($r.verdict -and $labels.Count) { $labels -contains $r.verdict.primary.scientific })
         status=$status; suggestion=$r.suggestion.scientific; score=$r.suggestion.score
         rejected=$r.non_bird.rejected; non_bird_candidate=$r.non_bird.scientific; non_bird_margin=$r.non_bird.margin
         method=$r.suggestion_source; identification_rank=$r.suggestion.rank; whole_top5_rank=$rank; any_region_match=$regionHit
@@ -161,7 +199,9 @@ $details = foreach ($entry in $job.photos) {
     $filename = if ($entry.original) { [IO.Path]::GetFileName($entry.original) }
         elseif ($entry.file) { [IO.Path]::GetFileName($entry.file) } else { $entry.id }
     $result = $results[$entry.id]
-    $label = if ($result.non_bird.rejected) {
+    $label = if ($result.verdict.primary) {
+        "$($result.report_image) | Verdict $($result.verdict.primary.scientific) | $($result.verdict.method) | Frame $($result.suggestion.scientific)"
+    } elseif ($result.non_bird.rejected) {
         "$($result.report_image) | Likely non-bird ($($result.non_bird.common) $($result.non_bird.scientific))"
     } elseif ($result.suggestion.rank -eq 'genus') {
         "$($result.report_image) | $($result.suggestion.common) ($($result.suggestion.scientific)) | Species unresolved"
@@ -191,6 +231,25 @@ if ($job.place -and $photos.Count) {
 }
 if ($job.trial) {
     $rows = @(foreach ($entry in $job.photos) { Measure-Photo $entry })
+    $references = @{}
+    foreach ($row in $rows) {
+        if (!$row.label_source -or !$results.ContainsKey($row.photo_id)) { continue }
+        $references[$row.photo_id] = @{
+            labels=$row.labels; common=$row.label_common; filename=$row.source_file
+            source=$row.label_source; status=$row.status; region=$row.any_region_match; verdict_agrees=$row.verdict_agrees
+        }
+    }
+    if ($references.Count) {
+        $data = (ConvertTo-Json -InputObject $references -Depth 5 -Compress).Replace('<','\u003c')
+        [IO.File]::WriteAllText("$Batch\references.json", $data, $utf8)
+        $page = "$Batch\report\index.html"
+        if ([IO.File]::Exists($page)) {
+            $template = [IO.File]::ReadAllText($page, $utf8)
+            $marker = '<script type="application/json" id="references">'
+            $html = $template.Replace($marker+'{}</script>', $marker+$data+'</script>')
+            [IO.File]::WriteAllText($page, $html, $utf8)
+        }
+    }
     if ($job.compare) {
         $rows | Export-Csv -LiteralPath "$Batch\rows.csv" -NoTypeInformation -Encoding UTF8
     }
@@ -203,12 +262,15 @@ if ($job.trial) {
         worker_pid=$report.worker_pid; worker_reused=$report.worker_reused
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
         taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
-        labeled=@($rows | Where-Object status -in 'match','miss').Count
+        labeled=@($rows | Where-Object { $_.labels -and $results.ContainsKey($_.photo_id) }).Count
+        verdict_matched=@($rows | Where-Object verdict_agrees).Count
+        verdict_labeled=@($rows | Where-Object { $null -ne $_.verdict_agrees }).Count
+        region_matched=@($rows | Where-Object any_region_match).Count
         matched=@($rows | Where-Object status -eq 'match').Count
         whole_top5=@($rows | Where-Object whole_top5_rank).Count
     }
     $stats | Export-Csv -LiteralPath "$root\batches.csv" -Append -NoTypeInformation -Encoding UTF8
-    if ($stats.labeled) { $line += " | Suggested species matched $($stats.matched) of $($stats.labeled) labeled photos" }
+    if ($stats.labeled) { $line += " | Verdict agreement $($stats.verdict_matched) / $($stats.verdict_labeled) | Frame $($stats.matched) / $($stats.labeled)" }
 }
 $links = "$root\reports.html"
 [IO.File]::AppendAllText($links, "<p>$line</p><details><summary>Files and results</summary><ol>$($details -join '')</ol></details>", $utf8)
@@ -221,7 +283,7 @@ if ($job.trial) {
     $prep = if ($embedded) { 'NEF extraction ' + [math]::Round((Total extraction_ms)/1000,2) }
             else { 'Lightroom export ' + [math]::Round((Total render_seconds),1) }
     $accuracy = if ($labeled) {
-        "Suggested species matched <strong>$(Total matched) / $labeled</strong>. Whole-image top five matched <strong>$(Total whole_top5) / $labeled</strong>."
+        "Earlier labels are unverified. Photo verdict agreement <strong>$(Total verdict_matched) / $(Total verdict_labeled)</strong>. Frame agreement <strong>$(Total matched) / $labeled</strong>. Any region <strong>$(Total region_matched) / $labeled</strong>. Visual top five <strong>$(Total whole_top5) / $labeled</strong>."
     } elseif ($rendered) { 'No scientific labels available for comparison.' }
     else { 'No images analyzed. No predictions to evaluate.' }
     $summary = @"

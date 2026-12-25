@@ -206,7 +206,7 @@ local function process(context, run, photos, p)
                 entry.error = 'Video skipped'
             else
                 selected[#selected+1] = photo
-                if p.mode ~= 'lightroom' then entry.original = photo:getRawMetadata('path') end
+                if p.mode ~= 'lightroom' or p.trial then entry.original = photo:getRawMetadata('path') end
             end
         end
         for i, mode in ipairs(modes) do

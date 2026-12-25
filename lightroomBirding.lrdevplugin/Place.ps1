@@ -13,11 +13,17 @@ if (!$term -or $term.Length -gt 120) { throw 'Enter a place name of up to 120 ch
 # Country names and ISO codes refer to the full country. The lake rectangle
 # includes the cross-border lake, its shore and the adjacent Seewinkel.
 $country = $null
+$admin = $null
 $box = $null
 if ($term -in 'austria','at',([string][char]246 + 'sterreich')) {
     $country = 'AT'
     $id = 'country-AT'
     $label = 'Austria'
+} elseif ($term -in 'new hampshire','new hampshire, us','new hampshire, usa','nh, usa','nh') {
+    $country = 'US'
+    $admin = 'USA.30_1'
+    $id = 'gadm-USA.30_1'
+    $label = 'New Hampshire, USA'
 } elseif ($term -in 'neusiedler see','neusiedlersee','lake neusiedl','lake neusiedler see','ferto to',('fert'+[char]337+' t'+[char]243)) {
     $id = 'neusiedler-see'
     $label = 'Neusiedler See and Seewinkel (AT/HU)'
@@ -25,7 +31,7 @@ if ($term -in 'austria','at',([string][char]246 + 'sterreich')) {
 } else {
     foreach ($culture in [Globalization.CultureInfo]::GetCultures('SpecificCultures')) {
         try { $region = [Globalization.RegionInfo]::new($culture.Name) } catch { continue }
-        if ($term -in $region.TwoLetterISORegionName,$region.EnglishName,$region.NativeName,$region.DisplayName) {
+        if ($term -in $region.TwoLetterISORegionName,$region.ThreeLetterISORegionName,$region.EnglishName,$region.NativeName,$region.DisplayName) {
             $country = $region.TwoLetterISORegionName
             $id = "country-$country"
             $label = $region.EnglishName
@@ -79,7 +85,8 @@ if (!$country -and !$box) {
     if ([Math]::Abs($lon)+$dx -gt 180 -or [Math]::Abs($lat)+0.225 -gt 90) { throw 'Area crosses map boundary. Use a country.' }
     $box = @(($lat-0.225),($lat+0.225),($lon-$dx),($lon+$dx))
 }
-$scope = if ($country) { "country=$country" }
+$scope = if ($admin) { "country=$country&gadm_gid=$admin" }
+    elseif ($country) { "country=$country" }
     else { 'decimalLatitude={0:F4},{1:F4}&decimalLongitude={2:F4},{3:F4}' -f $box[0],$box[1],$box[2],$box[3] }
 $url = "https://api.gbif.org/v1/occurrence/search?taxonKey=212&$scope&basisOfRecord=HUMAN_OBSERVATION&hasCoordinate=true&hasGeospatialIssue=false&occurrenceStatus=PRESENT&limit=0&facet=scientificName&facetLimit=1000"
 $months = @{}

@@ -154,7 +154,7 @@ class AdapterTest(unittest.TestCase):
     def test_offline_place_aliases(self):
         with tempfile.TemporaryDirectory() as temp:
             for name, file in [('Austria','country-AT.json'), ('AT','country-AT.json'), ('\u00d6sterreich','country-AT.json'),
-                               ('Lake Neusiedl','neusiedler-see.json')]:
+                               ('USA','country-US.json'), ('New Hampshire','gadm-USA.30_1.json'), ('Lake Neusiedl','neusiedler-see.json')]:
                 cache = Path(temp)/file
                 cache.touch()
                 result = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive',
@@ -203,6 +203,11 @@ class AdapterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / 'trial with spaces'
             root.mkdir()
+            original = str(root/'archive.NEF')
+            (root/'archive.xmp').write_text("""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+                xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:subject><rdf:Bag>
+                <rdf:li>Birds</rdf:li><rdf:li>House Sparrow</rdf:li><rdf:li>Passer domesticus</rdf:li>
+                </rdf:Bag></dc:subject></rdf:Description></rdf:RDF>""", encoding='utf8')
             launcher = root / 'fake.ps1'
             launcher.write_text(r"""
                 $m = Get-Content -Raw -LiteralPath $args[7] | ConvertFrom-Json
@@ -210,19 +215,22 @@ class AdapterTest(unittest.TestCase):
                 if ($args[10] -ne '--worker-dir' -or !$args[11]) { exit 4 }
                 if ($m.photos[0].reference) { exit 3 }
                 New-Item -ItemType Directory -Path "$out\photos" | Out-Null
+                '<script type="application/json" id="references">{}</script>' | Set-Content "$out\index.html"
                 $results = @(foreach ($p in $m.photos) {
                     $s = @{scientific='Anas platyrhynchos';score=0.25}
                     if ($p.id -eq 'g') { $s = @{rank='genus';scientific='Larus sp.';common='Gull'} }
                     New-Item -ItemType File -Path "$out\photos\$($p.id).jpg" | Out-Null
                     @{photo_id=$p.id;report_image="photos/$($p.id).jpg";suggestion=$s;
-                      suggestions=@(@{scientific='Other'},$s);regions=@()}
+                      suggestions=@(@{scientific='Other'},$s);regions=@()
+                      verdict=@{primary=$s;taxa=@($s);method='single_region';primary_region=1}}
                 })
                 @{version=1;results=$results;worker_pid=123;worker_reused=$true} | ConvertTo-Json -Depth 6 | Set-Content "$out\results.json"
                 exit 0
             """, encoding='ascii')
             for n, photos in enumerate([
-                [dict(id='a', file='a.jpg', reference=dict(synonyms='Anas platyrhynchos')),
-                 dict(id='b', file='b.jpg'), dict(id='c', error='missing')],
+                [dict(id='a', file='a.jpg', original=original, reference=dict(synonyms='Anas platyrhynchos')),
+                 dict(id='b', file='b.jpg', original=original, reference=dict(source='archive.NEF')),
+                 dict(id='v', file='v.jpg', original=original, reference=dict(copy='Virtual')), dict(id='c', error='missing')],
                 [dict(id='d', file='d.jpg', reference=dict(scientific='Other, Another')),
                  dict(id='g', file='g.jpg', reference=dict(scientific='Larus cachinnans'))],
                 [dict(id='e', error='offline')],
@@ -243,8 +251,17 @@ class AdapterTest(unittest.TestCase):
             with (root/'evaluation.csv').open(encoding='utf-8-sig') as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual([r['status'] for r in rows],
-                             ['match','unlabeled','render-error','miss','species-unresolved','render-error'])
-            self.assertEqual(rows[4]['identification_rank'], 'genus')
-            self.assertEqual(rows[4]['score'], '')
+                             ['match','miss','unlabeled','render-error','miss','species-unresolved','render-error'])
+            self.assertEqual(rows[5]['identification_rank'], 'genus')
+            self.assertEqual(rows[5]['score'], '')
+            self.assertEqual(rows[0]['verdict_agrees'], 'True')
+            self.assertEqual(rows[1]['verdict_agrees'], 'False')
+            self.assertEqual(rows[1]['label_source'], 'XMP')
+            self.assertEqual(rows[1]['labels'], 'Passer domesticus')
+            refs = json.loads((root/'000000/references.json').read_bytes())
+            self.assertEqual(set(refs), {'a','b'})
+            self.assertEqual(refs['a']['source'], 'keyword')
+            self.assertIn('Passer domesticus', (root/'000000/report/index.html').read_text())
+            self.assertNotIn('Passer domesticus', (root/'000000/manifest.json').read_text())
             self.assertEqual(rows[0]['whole_top5_rank'], '2')
             self.assertEqual(rows[0]['score'], '0.25')
