@@ -65,7 +65,8 @@ $timer = [Diagnostics.Stopwatch]::StartNew()
 if ($photos.Count) {
     Write-Manifest $photos
     $engineArgs = @('--backend', $job.backend, '--detector', 'mask', '--recovery-threshold', '0.15',
-        '--manifest', "$Batch\manifest.json", '--report', "$Batch\report")
+        '--manifest', "$Batch\manifest.json", '--report', "$Batch\report",
+        '--worker-dir', (Join-Path $env:LOCALAPPDATA 'Birdpipe\Workers'))
     if ($job.place) {
         try {
             $cache = & "$PSScriptRoot\Place.ps1" -Place $job.place -Online:([bool]$job.online)
@@ -199,6 +200,7 @@ if ($job.trial) {
         batch=$name; started=$job.started; selected=$rows.Count; rendered=$photos.Count
         render_seconds=$job.renderSeconds; engine_seconds=$timer.Elapsed.TotalSeconds
         unresolved=$broad; rejected=$rejected; non_bird_vectors=$report.non_bird_vectors_sha256
+        worker_pid=$report.worker_pid; worker_reused=$report.worker_reused
         startup_ms=$report.startup_ms; backend=$report.backend; model=$report.model_revision
         taxonomy=$report.taxonomy_revision; detector=$report.detector_sha256
         labeled=@($rows | Where-Object status -in 'match','miss').Count

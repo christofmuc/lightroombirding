@@ -207,6 +207,7 @@ class AdapterTest(unittest.TestCase):
             launcher.write_text(r"""
                 $m = Get-Content -Raw -LiteralPath $args[7] | ConvertFrom-Json
                 $out = $args[9]
+                if ($args[10] -ne '--worker-dir' -or !$args[11]) { exit 4 }
                 if ($m.photos[0].reference) { exit 3 }
                 New-Item -ItemType Directory -Path "$out\photos" | Out-Null
                 $results = @(foreach ($p in $m.photos) {
@@ -216,7 +217,7 @@ class AdapterTest(unittest.TestCase):
                     @{photo_id=$p.id;report_image="photos/$($p.id).jpg";suggestion=$s;
                       suggestions=@(@{scientific='Other'},$s);regions=@()}
                 })
-                @{version=1;results=$results} | ConvertTo-Json -Depth 6 | Set-Content "$out\results.json"
+                @{version=1;results=$results;worker_pid=123;worker_reused=$true} | ConvertTo-Json -Depth 6 | Set-Content "$out\results.json"
                 exit 0
             """, encoding='ascii')
             for n, photos in enumerate([
@@ -235,6 +236,9 @@ class AdapterTest(unittest.TestCase):
                 if n != 2:
                     manifest = json.loads((batch/'manifest.json').read_text())
                     self.assertTrue((batch/manifest['photos'][0]['file']).is_file())
+            with (root/'batches.csv').open(encoding='utf-8-sig') as batches:
+                first = next(csv.DictReader(batches))
+                self.assertEqual((first['worker_pid'], first['worker_reused']), ('123', 'True'))
             self.assertIn('Birdpipe did not run', (root/'index.html').read_text())
             with (root/'evaluation.csv').open(encoding='utf-8-sig') as file:
                 rows = list(csv.DictReader(file))
