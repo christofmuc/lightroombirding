@@ -48,10 +48,18 @@ function util.isempty(value)
     return value == '' or value == nil
 end
 
+function util.csvField(value)
+    value = tostring(value)
+    if value:find('[,"\r\n]') then
+        return '"' .. value:gsub('"', '""') .. '"'
+    end
+    return value
+end
+
 function util.writeIfNotNil(writer, value, fallback)
     if util.isempty(value) then value = fallback end
     if util.isempty(value) then value = '' end
-    writer:write(value .. ',')
+    writer:write(util.csvField(value) .. ',')
 end
 
 function util.findMeta(entries, id)

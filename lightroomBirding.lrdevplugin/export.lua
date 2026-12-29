@@ -175,17 +175,16 @@ function exportToEbirdLibraryItem.export(exportedFileName, exportAlreadyExported
                             -- Checklist Comments
                             local comment = util.findMeta(metadata, 'comments')
                             if comment ~= nil then
-                                file:write(comment)
+                                file:write(util.csvField(comment))
                             end
 
                             file:write("\n")
 
                             totalExportedItems = totalExportedItems + 1
+                            if markAsExported then
+                                photosToMark[photo] = true
+                            end
                         end
-                    end
-
-                    if markAsExported then
-                        photosToMark[photo] = true
                     end
                 end
             end
