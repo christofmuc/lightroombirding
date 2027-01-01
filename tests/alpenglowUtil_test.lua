@@ -44,6 +44,13 @@ util.writeIfNotNil(writer, nil, 'X')
 util.writeIfNotNil(writer, '', '')
 util.writeIfNotNil(writer, 0, 'X')
 equal(table.concat(parts), 'bird,X,,0,')
+parts = {}
+util.writeIfNotNil(writer, 'adult, feeding')
+util.writeIfNotNil(writer, 'North "A"')
+util.writeIfNotNil(writer, nil, 'Lake, west')
+local record = table.concat(parts) .. util.csvField('rain\r\nsnow')
+equal(record, '"adult, feeding","North ""A""","Lake, west","rain\r\nsnow"')
+equal(util.fromCSV(record), {'adult, feeding', 'North "A"', 'Lake, west', 'rain\r\nsnow'})
 local metadata = {{id='commonName', value='Robin'}, {id='count', value=0}}
 equal(util.findMeta(metadata, 'commonName'), 'Robin')
 equal(util.findMeta(metadata, 'count'), 0)
