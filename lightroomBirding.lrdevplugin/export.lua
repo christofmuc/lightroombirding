@@ -64,10 +64,11 @@ function exportToEbirdLibraryItem.export(exportedFileName, exportAlreadyExported
                     -- Export our observation in eBird Record Format, see
                     -- http://help.ebird.org/customer/portal/articles/973915/uploading-data-to-ebird#ebird-record-format-specifications
 
-                    if allSpecies ~= nil then
-                        for key, commonName in ipairs(allSpecies) do
-                            -- Common Name
-                            util.writeIfNotNil(file, util.trim(commonName), "error")
+                    -- Keep the original index for the matching scientific name.
+                    for key, commonName in ipairs(allSpecies or {}) do
+                        local trimmedName = util.trim(commonName)
+                        if trimmedName ~= '' then
+                            util.writeIfNotNil(file, trimmedName)
 
                             local genus = ""
                             local species = ""

@@ -1,6 +1,16 @@
 # Version history
 
-## Unreleased
+## v1.0.2
+
+- Quote CSV fields containing commas, quotes or line breaks, including checklist comments.
+- Skip missing and blank common names during eBird export. Only mark a photo as exported if it contributed a row.
+- Keep scientific names aligned when a multi-species photo has gaps in the common names.
+
+## v1.0.1
+
+- Point the plugin links to the restored Alpenglow site on GitHub Pages.
+
+## v1.0
 
 ### Modernization
 
