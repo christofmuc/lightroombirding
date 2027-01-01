@@ -20,7 +20,7 @@ PluginManager = {}
 function PluginManager.sectionsForTopOfDialog(f, p)
     return {
         {
-            title = 'alpenglow.info\'s "Lightroom Birding"',
+            title = 'Lightroom Birding',
             bind_to_object = pluginPrefs,
             f:row{
                 spacing = f:control_spacing(),
@@ -35,7 +35,7 @@ function PluginManager.sectionsForTopOfDialog(f, p)
                     title = 'Visit plugin page',
                     enabled = true,
                     action = function()
-                        LrHttp.openUrlInBrowser("http://www.alpenglow.info/lightroombirding")
+                        LrHttp.openUrlInBrowser("https://christofmuc.github.io/alpenglow/lightroombirding/")
                     end,
                 },
             },

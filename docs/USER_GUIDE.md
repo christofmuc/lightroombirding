@@ -145,7 +145,7 @@ This exporter was originally developed for an older version of the eBird format.
 - Ensure the observation date, start time, location and protocol describe the actual birding event. eBird groups records based on shared checklist attributes.
 - Use the current accepted eBird protocol (for example Incidental for an appropriate incidental observation). The plugin's default `Casual` label is historical.
 - Review count totals and any repeated observations arising from multiple photographs. A photo selection is not inherently a complete checklist.
-- Remove or correct commas, quotation marks and line breaks in exported free-text fields if they disrupt the CSV columns. The current exporter writes these fields without CSV quoting.
+- The exporter quotes fields as needed so commas, quotation marks and line breaks stay in their cells for review. Before uploading, remove quotation marks and line breaks from cell values as required by eBird.
 - If a localized name has failed to match an eBird region, supply the correct code in the spreadsheet or update the mapping.
 
 The Already on eBird flag records a local export choice. Check your actual eBird checklists to confirm that the upload succeeded.

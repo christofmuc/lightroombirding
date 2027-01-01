@@ -3,7 +3,7 @@ return {
     LrSdkVersion = 4.0,
     LrToolkitIdentifier = 'info.alpenglow.lightroomBirding',
     LrPluginName = LOC"$$$/LightroomBirding/PluginName=Lightroom Birding",
-    LrPluginInfoUrl = "http://www.alpenglow.info/lightroombirding",
+    LrPluginInfoUrl = "https://christofmuc.github.io/alpenglow/lightroombirding/",
     LrMetadataProvider = 'MetadataDefinitionFile.lua',
     LrMetadataTagsetFactory = 'MetadataTagset.lua',
     LrInitPlugin = 'PluginInit.lua',
