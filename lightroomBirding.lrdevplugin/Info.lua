@@ -11,6 +11,10 @@ return {
     LrAlsoUseBuiltInTranslations = true,
     LrExportMenuItems = {
         {
+            title = "Identify selected birds with Birdpipe...",
+            file = "Identify.lua",
+        },
+        {
             title = LOC"$$$/LightroomBirding/SpeciesFromKeywords=Determine Species from Keywords",
             file = "lookup.lua",
         },

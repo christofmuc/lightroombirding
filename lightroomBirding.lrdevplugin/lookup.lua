@@ -14,18 +14,6 @@ local pluginPrefs = import'LrPrefs'.prefsForPlugin()
 
 require'alpenglowUtil'
 
-local function scientificNameFromSynonyms(synonyms)
-    for _, synonym in ipairs(synonyms) do
-        local name = util.trim(synonym)
-        -- Scientific names have a capitalized genus and a lowercase epithet.
-        -- Accept optional subspecies names as well.
-        if name:match('^%u%l+%s+%l+$') or name:match('^%u%l+%s+%l+%s+%l+$') then
-            return (name:gsub('%s+', ' '))
-        end
-    end
-    return ''
-end
-
 function isInBirdNameHierarchy(keyword)
     if keyword:getName() == pluginPrefs.speciesParentKeyword then
         return true
@@ -75,7 +63,7 @@ function lookupSpeciesLibraryItem.lookup()
                 local scientificNames = {}
                 for _, s in ipairs(species) do
                     commonNames[#commonNames + 1] = s:getName()
-                    scientificNames[#scientificNames + 1] = scientificNameFromSynonyms(s:getSynonyms())
+                    scientificNames[#scientificNames + 1] = util.scientificNameFromSynonyms(s:getSynonyms())
                 end
                 local allCommonNames = util.concat(commonNames, ', ')
                 local allScientificNames = util.concat(scientificNames, ', ')
